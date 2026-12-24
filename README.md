@@ -152,7 +152,7 @@ Docs: [effects](docs/effects.md) · [agent tools](docs/agent-tools.md) · [how e
 
 ## Build it yourself
 
-You need a current [Node.js](https://nodejs.org) (developed on 24) and [Bun](https://bun.sh).
+You need a current [Node.js](https://nodejs.org) (developed on 24) and [Bun](https://bun.sh) 1.3.12 or newer.
 
 ```powershell
 git clone <this repository>

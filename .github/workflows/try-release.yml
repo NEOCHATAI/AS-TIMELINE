@@ -9,61 +9,81 @@ on:
 
 permissions:
   contents: write
-
-env:
-  GH_TOKEN: ${{ github.token }}
-  GH_REPO: ${{ github.repository }}
-  TAG: ${{ github.event.workflow_run.head_branch }}
+  actions: read
 
 jobs:
-  try:
+  windows:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: Mac (Apple chip), os: macos-15, file: AS-TIMELINE-Mac-Apple-chip.dmg }
-          # These have no graphics chip, so the processor draws.
-          - { name: Mac (Intel), os: macos-15-intel, file: AS-TIMELINE-Mac-Intel.dmg, switches: --enable-unsafe-swiftshader --ignore-gpu-blocklist }
-          - { name: Windows, os: windows-latest, file: AS-TIMELINE-Windows-portable.zip, switches: --enable-unsafe-swiftshader --ignore-gpu-blocklist }
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: bun install
-      - run: npm ci
-        working-directory: shell
-      - name: Get the app
-        env:
-          FILE: ${{ matrix.file }}
-        run: |
-          mkdir -p try && gh release download "$TAG" --pattern "$FILE" --dir try
-          if [ "$RUNNER_OS" = macOS ]; then
-            hdiutil attach "try/$FILE" -nobrowse -mountpoint "$RUNNER_TEMP/dmg"
-            cp -R "$RUNNER_TEMP/dmg/AS TIMELINE.app" try/
-            codesign --verify --deep --strict "try/AS TIMELINE.app"
-            echo "APP=$PWD/try/AS TIMELINE.app/Contents/MacOS/AS TIMELINE" >> "$GITHUB_ENV"
-          else
-            7z x -y "try/$FILE" -otry/app > /dev/null
-            echo "APP=$(cygpath -m "$PWD/try/app/AS TIMELINE.exe")" >> "$GITHUB_ENV"
-          fi
-      - name: Open it, edit, export, read back
-        env:
-          SMOKE_SWITCHES: ${{ matrix.switches }}
-        run: node shell/test/smoke.mjs --packaged "$APP"
+    uses: ./.github/workflows/try-one.yml
+    with:
+      os: windows-latest
+      file: AS-TIMELINE-Windows-portable.zip
+      tag: ${{ github.event.workflow_run.head_branch }}
+      switches: --enable-unsafe-swiftshader --ignore-gpu-blocklist
+
+  intel-1:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    uses: ./.github/workflows/try-one.yml
+    with:
+      os: macos-15-intel
+      file: AS-TIMELINE-Mac-Intel.dmg
+      tag: ${{ github.event.workflow_run.head_branch }}
+      switches: --enable-unsafe-swiftshader --ignore-gpu-blocklist
+
+  intel-2:
+    needs: [intel-1]
+    # GitHub gives a job up when no such machine is free for a while; then the next kind has a go.
+    if: always() && needs.intel-1.result != 'success' && needs.intel-1.result != 'skipped'
+    uses: ./.github/workflows/try-one.yml
+    with:
+      os: macos-26-intel
+      file: AS-TIMELINE-Mac-Intel.dmg
+      tag: ${{ github.event.workflow_run.head_branch }}
+      switches: --enable-unsafe-swiftshader --ignore-gpu-blocklist
+
+  apple-1:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    uses: ./.github/workflows/try-one.yml
+    with:
+      os: macos-26
+      file: AS-TIMELINE-Mac-Apple-chip.dmg
+      tag: ${{ github.event.workflow_run.head_branch }}
+
+  apple-2:
+    needs: [apple-1]
+    # GitHub gives a job up when no such machine is free for a while; then the next kind has a go.
+    if: always() && needs.apple-1.result != 'success' && needs.apple-1.result != 'skipped'
+    uses: ./.github/workflows/try-one.yml
+    with:
+      os: macos-15
+      file: AS-TIMELINE-Mac-Apple-chip.dmg
+      tag: ${{ github.event.workflow_run.head_branch }}
+
+  apple-3:
+    needs: [apple-2]
+    # GitHub gives a job up when no such machine is free for a while; then the next kind has a go.
+    if: always() && needs.apple-2.result != 'success' && needs.apple-2.result != 'skipped'
+    uses: ./.github/workflows/try-one.yml
+    with:
+      os: macos-latest
+      file: AS-TIMELINE-Mac-Apple-chip.dmg
+      tag: ${{ github.event.workflow_run.head_branch }}
 
   publish:
-    needs: try
+    needs: [windows, intel-1, intel-2, apple-1, apple-2, apple-3]
     # Later versions stay a draft until somebody has read the notes.
-    if: github.event.workflow_run.head_branch == 'v1.0.0'
+    if: >-
+      always() && github.event.workflow_run.head_branch == 'v1.0.0' && needs.windows.result == 'success'
+      && (needs.intel-1.result == 'success' || needs.intel-2.result == 'success')
+      && (needs.apple-1.result == 'success' || needs.apple-2.result == 'success' || needs.apple-3.result == 'success')
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.workflow_run.head_branch }}
     steps:
+      - name: No machine may have found anything wrong
+        run: |
+          bad=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?per_page=50" --jq '[.jobs[] | select([.steps[]? | select(.conclusion == "failure")] | length > 0) | .name] | join(", ")')
+          if [ -n "$bad" ]; then echo "::error::Failed on: $bad"; exit 1; fi
       - run: gh release edit "$TAG" --draft=false --latest

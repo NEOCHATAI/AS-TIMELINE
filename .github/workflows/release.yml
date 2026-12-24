@@ -17,8 +17,9 @@ jobs:
       matrix:
         include:
           - { name: Windows, os: windows-latest, arch: x64 }
-          - { name: Mac (Apple chip), os: macos-15, arch: arm64 }
-          - { name: Mac (Intel), os: macos-15, arch: x64 }
+          # Intel Macs make both: GitHub has too few Apple-chip machines, and gives up waiting for one.
+          - { name: Mac (Apple chip), os: macos-15-intel, arch: arm64 }
+          - { name: Mac (Intel), os: macos-15-intel, arch: x64 }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     steps:

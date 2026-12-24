@@ -16,7 +16,12 @@ console.log = (...parts) => {
 	log(...parts);
 };
 
-const { app, callTool, step, frame, finish, out, fixtures } = await start("smoke", { switches: (process.env.SMOKE_SWITCHES ?? "").split(" ").filter(Boolean) });
+const switches = (process.env.SMOKE_SWITCHES ?? "").split(" ").filter(Boolean);
+const { app, callTool, step, frame, finish, out, fixtures } = await start("smoke", { switches }).catch((error) => {
+	const text = String(error?.stack ?? error).slice(0, 3000).replaceAll("%", "%25").replaceAll("\r", "").replaceAll("\n", "%0A");
+	log(process.env.GITHUB_ACTIONS ? `::error title=The app did not open::${text}` : error);
+	process.exit(1);
+});
 
 const near = ([r, g, b], wanted, within, what) =>
 	assert.ok([r, g, b].every((value, i) => Math.abs(value - wanted[i]) <= within), `${what}: ${[r, g, b]}, wanted ${wanted}`);
@@ -96,4 +101,4 @@ await step("it reads its own video back, picture and sound", async () => {
 
 await finish();
 // Shown on the run's page, where anyone can read it without opening the log.
-if (process.env.GITHUB_ACTIONS) log(`::notice title=${process.platform} ${process.arch}::${report.join("%0A")}`);
+if (process.env.GITHUB_ACTIONS) log(`::notice title=${process.platform} ${process.arch}::${report.join("\n").replaceAll("%", "%25").replaceAll("\n", "%0A")}`);

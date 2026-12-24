@@ -1,0 +1,51 @@
+name: Try one app
+
+# One finished app on one machine; try-release.yml calls this.
+on:
+  workflow_call:
+    inputs:
+      os: { type: string, required: true }
+      file: { type: string, required: true }
+      tag: { type: string, required: true }
+      # Machines without a graphics chip let the processor draw.
+      switches: { type: string, default: "" }
+
+jobs:
+  try:
+    name: ${{ inputs.os }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: bun install
+      - run: npm ci
+        working-directory: shell
+      - name: Get the app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          FILE: ${{ inputs.file }}
+        run: |
+          trap 'echo "::error::line $LINENO failed: $BASH_COMMAND"' ERR
+          mkdir -p try && gh release download "$TAG" --pattern "$FILE" --dir try
+          if [ "$RUNNER_OS" = macOS ]; then
+            hdiutil attach "try/$FILE" -nobrowse -mountpoint "$RUNNER_TEMP/dmg"
+            cp -R "$RUNNER_TEMP/dmg/AS TIMELINE.app" try/
+            codesign --verify --deep --strict "try/AS TIMELINE.app"
+            echo "APP=$PWD/try/AS TIMELINE.app/Contents/MacOS/AS TIMELINE" >> "$GITHUB_ENV"
+          else
+            7z x -y "try/$FILE" -otry/app > /dev/null
+            echo "APP=$(cygpath -m "$PWD/try/app/AS TIMELINE.exe")" >> "$GITHUB_ENV"
+          fi
+      - name: Open it, edit, export, read back
+        env:
+          SMOKE_SWITCHES: ${{ inputs.switches }}
+        run: node shell/test/smoke.mjs --packaged "$APP"

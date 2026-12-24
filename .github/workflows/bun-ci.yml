@@ -47,4 +47,12 @@ jobs:
 
       - name: Desktop shell and agent bridge
         working-directory: shell
-        run: npm ci && npm test
+        shell: bash
+        # What failed goes on the run's page, readable without the log.
+        run: |
+          npm ci
+          if ! npm test > tests.log 2>&1; then
+            cat tests.log
+            echo "::error title=Desktop tests::$(grep -A14 "✖\|not ok" tests.log | head -70 | sed "s/%/%25/g" | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi

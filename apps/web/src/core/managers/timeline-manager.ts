@@ -1,4 +1,5 @@
 import type { EditorCore } from "@/core";
+import { keepLocked } from "@/editing/locks";
 import type { ElementBounds } from "@/preview/element-bounds";
 import type { ParamValues } from "@/params";
 import type {
@@ -25,7 +26,7 @@ import type {
 import type { ParamValue } from "@/params";
 import {
 	getElementLocalTime,
-	resolveAnimationPathValueAtTime,
+	resolveValueBeforeExpression,
 } from "@/animation";
 import { resolveAnimationTarget } from "@/timeline/animation-targets";
 import { BatchCommand } from "@/commands";
@@ -188,17 +189,19 @@ export class TimelineManager {
 		elements,
 		splitTime,
 		retainSide = "both",
+		ripple,
 	}: {
 		elements: { trackId: string; elementId: string }[];
 		splitTime: MediaTime;
 		retainSide?: "both" | "left" | "right";
+		ripple?: boolean;
 	}): { trackId: string; elementId: string }[] {
 		const command = new SplitElementsCommand({
 			elements,
 			splitTime,
 			retainSide,
 		});
-		this.editor.command.execute({ command });
+		this.editor.command.execute({ command, ripple });
 		return command.getRightSideElements();
 	}
 
@@ -251,11 +254,13 @@ export class TimelineManager {
 
 	deleteElements({
 		elements,
+		ripple,
 	}: {
 		elements: { trackId: string; elementId: string }[];
+		ripple?: boolean;
 	}): void {
 		const command = new DeleteElementsCommand({ elements });
-		this.editor.command.execute({ command });
+		this.editor.command.execute({ command, ripple });
 	}
 
 	toggleSourceAudioSeparation({
@@ -564,7 +569,8 @@ export class TimelineManager {
 				continue;
 			}
 
-			const value = resolveAnimationPathValueAtTime({
+			// Without the formula: it stays, and would otherwise count twice.
+			const value = resolveValueBeforeExpression({
 				animations: element.animations,
 				propertyPath,
 				localTime,
@@ -747,8 +753,14 @@ export class TimelineManager {
 		if (!committedTracks) {
 			return;
 		}
-		const afterTracks =
-			this.previewTracks ?? this.applyPreviewOverlay(committedTracks);
+		const afterTracks = keepLocked({
+			before: committedTracks,
+			after: this.previewTracks ?? this.applyPreviewOverlay(committedTracks),
+		});
+		if (!afterTracks) {
+			this.discardPreview();
+			return;
+		}
 		const command = new TracksSnapshotCommand({
 			before: committedTracks,
 			after: afterTracks,

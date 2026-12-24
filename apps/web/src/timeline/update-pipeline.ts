@@ -1,6 +1,7 @@
 import { clampAnimationsToDuration } from "@/animation";
 import {
 	clampRetimeRate,
+	cleanCurve,
 	getSourceSpanAtClipTime,
 	getTimelineDurationForSourceSpan,
 } from "@/retime";
@@ -40,12 +41,16 @@ const deriveRules: ElementUpdateRule[] = [
 				return { element };
 			}
 
+			const curve = cleanCurve(patch.retime?.curve);
 			const nextRetime = patch.retime
 				? {
 						...patch.retime,
 						rate: clampRetimeRate({ rate: patch.retime.rate }),
+						curve,
 					}
 				: undefined;
+			// A trim moves the curve along with the clip's start and brings its own duration.
+			if ("duration" in patch) return { element: { ...element, retime: nextRetime } };
 
 			const sourceDuration = getSourceDuration({
 				trimStart: originalElement.trimStart,
@@ -72,7 +77,10 @@ const deriveRules: ElementUpdateRule[] = [
 			return {
 				element: {
 					...element,
-					retime: nextRetime,
+					retime:
+						nextRetime?.curve && nextDuration > 0
+							? { ...nextRetime, rate: clampRetimeRate({ rate: visibleSourceSpan / nextDuration }) }
+							: nextRetime,
 					duration: nextDuration,
 				},
 				changedFields: ["retime", "duration"],

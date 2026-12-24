@@ -6,10 +6,16 @@ import { useEditor } from "@/editor/use-editor";
 import { useRafLoop } from "@/hooks/use-raf-loop";
 import { useContainerSize } from "@/hooks/use-container-size";
 import { useFullscreen } from "@/hooks/use-fullscreen";
+import { useActionHandler } from "@/actions/use-action-handler";
 import { CanvasRenderer } from "@/services/renderer/canvas-renderer";
+import { videoCache } from "@/services/video-cache/service";
 import { TICKS_PER_SECOND } from "@/wasm";
 import type { RootNode } from "@/services/renderer/nodes/root-node";
 import { buildScene } from "@/services/renderer/scene-builder";
+import { useProxies } from "@/proxies/store";
+import { frameTap } from "@/services/renderer/frame-tap";
+import { ScopesPanel } from "@/preview/scopes/scopes-panel";
+import { SourceViewer } from "@/source-viewer/components/source-viewer";
 import { PreviewOverlayLayer } from "./overlay-layer";
 import { PreviewInteractionOverlay } from "./preview-interaction-overlay";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -70,6 +76,7 @@ export function PreviewPanel({
 	const containerRef = useRef<HTMLDivElement>(null);
 	const [container, setContainer] = useState<HTMLDivElement | null>(null);
 	const { toggleFullscreen } = useFullscreen({ containerRef });
+	useActionHandler("toggle-fullscreen-preview", () => toggleFullscreen(), undefined);
 	const handleContainerRef = useCallback((node: HTMLDivElement | null) => {
 		containerRef.current = node;
 		setContainer(node);
@@ -78,7 +85,7 @@ export function PreviewPanel({
 	return (
 		<div
 			ref={handleContainerRef}
-			className="panel bg-background relative flex size-full min-h-0 min-w-0 flex-col rounded-sm border"
+			className="panel relative flex size-full min-h-0 min-w-0 flex-col"
 		>
 			<PreviewCanvas
 				container={container}
@@ -88,6 +95,8 @@ export function PreviewPanel({
 				onOverlayVisibilityChange={onOverlayVisibilityChange}
 			/>
 			<RenderTreeController />
+			<ScopesPanel />
+			<SourceViewer />
 		</div>
 	);
 }
@@ -99,6 +108,8 @@ function RenderTreeController() {
 	);
 	const mediaAssets = useEditor((e) => e.media.getAssets());
 	const activeProject = useEditor((e) => e.project.getActive());
+
+	const usesProxies = useProxies(({ mode }) => mode !== "off");
 
 	const { width, height } = usePreviewSize();
 
@@ -113,10 +124,11 @@ function RenderTreeController() {
 			canvasSize: { width, height },
 			background: activeProject.settings.background,
 			isPreview: true,
+			usesProxies,
 		});
 
 		editor.renderer.setRenderTree({ renderTree });
-	}, [tracks, mediaAssets, activeProject?.settings.background, width, height]);
+	}, [tracks, mediaAssets, activeProject?.settings.background, width, height, usesProxies]);
 
 	return null;
 }
@@ -186,7 +198,7 @@ function PreviewCanvas({
 		if (!renderTree || renderingRef.current) return;
 
 		const renderTime = Math.min(
-			editor.playback.getCurrentTime(),
+			editor.playback.getRenderTime(),
 			editor.timeline.getLastFrameTime(),
 		);
 		const ticksPerFrame = Math.round(
@@ -202,6 +214,7 @@ function PreviewCanvas({
 		}
 
 		renderingRef.current = true;
+		videoCache.isRewinding = editor.playback.getIsPlaying() && editor.playback.getSpeed() < 0;
 		lastSceneRef.current = renderTree;
 		lastFrameRef.current = frame;
 		renderer
@@ -212,6 +225,15 @@ function PreviewCanvas({
 	}, [renderer, renderTree, editor.playback, editor.timeline]);
 
 	useRafLoop(render);
+
+	// A scope that opens on a paused picture needs that picture drawn once more.
+	useEffect(
+		() =>
+			frameTap.onRequest(() => {
+				lastFrameRef.current = -1;
+			}),
+		[],
+	);
 
 	useEffect(() => {
 		const container = viewportRef.current;
@@ -306,11 +328,11 @@ function PreviewCanvas({
 						<ContextMenuTrigger asChild>
 							<div
 								ref={viewportRef}
-								className="relative flex size-full min-h-0 min-w-0 items-center justify-center overflow-hidden"
+								className="preview-stage relative flex size-full min-h-0 min-w-0 items-center justify-center overflow-hidden"
 							>
 							<div
 								ref={canvasMountRef}
-								className="absolute block border"
+								className="absolute block"
 								style={{
 									left: viewport.sceneLeft,
 									top: viewport.sceneTop,

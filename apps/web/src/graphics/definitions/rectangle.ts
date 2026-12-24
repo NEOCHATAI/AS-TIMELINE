@@ -1,6 +1,11 @@
 import type { ParamDefinition } from "@/params";
 import { applyAlignedStroke } from "../stroke";
-import { STROKE_ALIGN_PARAM, type GraphicStrokeAlign } from "./shared";
+import {
+	fillStyle,
+	gradientParams,
+	STROKE_ALIGN_PARAM,
+	type GraphicStrokeAlign,
+} from "./shared";
 import type { GraphicDefinition } from "../types";
 
 interface RectangleParams {
@@ -53,9 +58,8 @@ export const rectangleGraphicDefinition: GraphicDefinition = {
 	id: "rectangle",
 	name: "Rectangle",
 	keywords: ["rectangle", "square", "box"],
-	params: RECTANGLE_PARAMS,
+	params: [...RECTANGLE_PARAMS, ...gradientParams()],
 	render({ ctx, params, width, height }) {
-		const fill = String(params.fill ?? "#ffffff");
 		const stroke = String(params.stroke ?? "#000000");
 		const strokeWidth = Math.max(0, Number(params.strokeWidth ?? 0));
 		const strokeAlign = (params.strokeAlign ?? "center") as GraphicStrokeAlign;
@@ -69,8 +73,8 @@ export const rectangleGraphicDefinition: GraphicDefinition = {
 		ctx.clearRect(0, 0, width, height);
 		const path = new Path2D();
 		path.roundRect(inset, inset, drawWidth, drawHeight, radius);
-		ctx.fillStyle = fill;
-		ctx.fill(path);
+		ctx.fillStyle = fillStyle({ ctx, params, width, height });
+		if (params.fillEnabled !== false) ctx.fill(path);
 
 		if (strokeWidth > 0) {
 			applyAlignedStroke({

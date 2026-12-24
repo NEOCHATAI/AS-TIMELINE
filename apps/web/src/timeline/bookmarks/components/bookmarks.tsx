@@ -63,7 +63,6 @@ interface TimelineBookmarksRowProps {
 		event: React.MouseEvent;
 		bookmark: Bookmark;
 	}) => void;
-	handleWheel: (event: React.WheelEvent) => void;
 	handleTimelineContentClick: (event: React.MouseEvent) => void;
 	handleRulerTrackingMouseDown: (event: React.MouseEvent) => void;
 	handleRulerMouseDown: (event: React.MouseEvent) => void;
@@ -74,7 +73,6 @@ export function TimelineBookmarksRow({
 	dynamicTimelineWidth,
 	dragState,
 	onBookmarkMouseDown,
-	handleWheel,
 	handleTimelineContentClick,
 	handleRulerTrackingMouseDown,
 	handleRulerMouseDown,
@@ -86,25 +84,24 @@ export function TimelineBookmarksRow({
 			className="relative flex-1 overflow-hidden"
 			style={{ height: TIMELINE_BOOKMARK_ROW_HEIGHT_PX }}
 		>
-			<button
-				className="relative w-full cursor-default select-none border-0 bg-transparent p-0"
+			<div
+				className="relative cursor-default select-none"
 				style={{
 					height: TIMELINE_BOOKMARK_ROW_HEIGHT_PX,
 					width: `${dynamicTimelineWidth}px`,
 				}}
-				aria-label="Timeline ruler"
-				type="button"
-				onWheel={handleWheel}
-				onClick={(event) => {
-					if (!event.currentTarget.contains(event.target as Node)) return;
-					handleTimelineContentClick(event);
-				}}
-				onMouseDown={(event) => {
-					if (!event.currentTarget.contains(event.target as Node)) return;
-					handleRulerMouseDown(event);
-					handleRulerTrackingMouseDown(event);
-				}}
 			>
+				<button
+					className="absolute inset-0 cursor-default border-0 bg-transparent p-0"
+					aria-label="Marker row"
+					type="button"
+					tabIndex={-1}
+					onClick={handleTimelineContentClick}
+					onMouseDown={(event) => {
+						handleRulerMouseDown(event);
+						handleRulerTrackingMouseDown(event);
+					}}
+				/>
 				{bookmarks.map((bookmark) => (
 					<TimelineBookmark
 						key={`bookmark-${bookmark.time}`}
@@ -114,7 +111,7 @@ export function TimelineBookmarksRow({
 						onBookmarkMouseDown={onBookmarkMouseDown}
 					/>
 				))}
-			</button>
+			</div>
 		</div>
 	);
 }
@@ -134,7 +131,7 @@ function TimelineBookmark({
 	}) => void;
 }) {
 	const editor = useEditor();
-	const duration = editor.timeline.getTotalDuration();
+	const duration = useEditor((e) => e.timeline.getTotalDuration());
 	const [isPopoverOpen, setIsPopoverOpen] = useState(false);
 
 	const isDragging =

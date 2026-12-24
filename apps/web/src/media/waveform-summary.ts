@@ -1,6 +1,6 @@
 "use client";
 
-import { getSourceTimeAtClipTime } from "@/retime";
+import { getSourceSecondsAtClipSeconds } from "@/retime";
 import type { RetimeConfig } from "@/timeline";
 
 const RMS_ANALYSIS_WINDOW_SECONDS = 0.02;
@@ -93,6 +93,7 @@ export function buildWaveformSampleBuckets({
 	clipDurationSec,
 	sourceStartSec,
 	retime,
+	sourceDurationSec,
 	sampleRate,
 	maxSampleExclusive,
 	barStepPx,
@@ -104,10 +105,13 @@ export function buildWaveformSampleBuckets({
 	clipDurationSec: number;
 	sourceStartSec: number;
 	retime?: RetimeConfig;
+	/** Length of the whole recording. Backwards clips count from its end. */
+	sourceDurationSec?: number;
 	sampleRate: number;
 	maxSampleExclusive: number;
 	barStepPx: number;
 }): SampleBucket[] {
+	const total = sourceDurationSec ?? maxSampleExclusive / sampleRate;
 	return Array.from({ length: barCount }, (_, index) => {
 		const bucketLeftPx = clipLeftPx + index * barStepPx;
 		const bucketRightPx = Math.min(clipRightPx, bucketLeftPx + barStepPx);
@@ -119,18 +123,9 @@ export function buildWaveformSampleBuckets({
 			clipStartSec,
 			Math.min(clipDurationSec, bucketRightPx / pixelsPerSecond),
 		);
-		const sourceBucketStartSec =
-			sourceStartSec +
-			getSourceTimeAtClipTime({
-				clipTime: clipStartSec,
-				retime,
-			});
-		const sourceBucketEndSec =
-			sourceStartSec +
-			getSourceTimeAtClipTime({
-				clipTime: clipEndSec,
-				retime,
-			});
+		const first = sourceStartSec + getSourceSecondsAtClipSeconds({ clipSeconds: clipStartSec, retime });
+		const last = sourceStartSec + getSourceSecondsAtClipSeconds({ clipSeconds: clipEndSec, retime });
+		const [sourceBucketStartSec, sourceBucketEndSec] = retime?.reverse ? [total - last, total - first] : [first, last];
 
 		return {
 			bucketStart: Math.max(0, Math.floor(sourceBucketStartSec * sampleRate)),

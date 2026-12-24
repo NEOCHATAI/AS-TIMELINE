@@ -1,12 +1,8 @@
 import type { EditorCore } from "@/core";
-import {
-	addMediaTime,
-	clampMediaTime,
-	type MediaTime,
-	mediaTimeFromSeconds,
-	roundFrameTime,
-	ZERO_MEDIA_TIME,
-} from "@/wasm";
+import { playedTo } from "@/playback/clock";
+import type { TimeRange } from "@/range/marks";
+import { getMarkedRange } from "@/range/read";
+import { clampMediaTime, type MediaTime, ZERO_MEDIA_TIME } from "@/wasm";
 
 export class PlaybackManager {
 	private isPlaying = false;
@@ -15,12 +11,15 @@ export class PlaybackManager {
 	private muted = false;
 	private previousVolume = 1;
 	private isScrubbing = false;
+	private previewTime: MediaTime | null = null;
 	private listeners = new Set<() => void>();
 	private updateListeners = new Set<(time: MediaTime) => void>();
 	private seekListeners = new Set<(time: MediaTime) => void>();
 	private playbackTimer: number | null = null;
 	private playbackStartWallTime = 0;
-	private playbackStartTime: MediaTime = ZERO_MEDIA_TIME;
+	private playbackStartTime: number = ZERO_MEDIA_TIME;
+	private speed = 1;
+	private isLooping = false;
 	private timelineScopeBound = false;
 
 	constructor(private editor: EditorCore) {}
@@ -39,23 +38,28 @@ export class PlaybackManager {
 		this.reconcileTimelineScope();
 	}
 
-	play(): void {
+	/** Plays from the playhead. A negative speed plays backwards. */
+	play({ speed = 1 }: { speed?: number } = {}): void {
 		const maxTime = this.editor.timeline.getTotalDuration();
-		if (maxTime <= 0) {
+		if (maxTime <= 0 || speed === 0) {
 			return;
 		}
 
-		if (this.currentTime >= maxTime) {
-			this.seek({ time: ZERO_MEDIA_TIME });
+		const start = this.findStart({ speed, maxTime });
+		if (start !== this.currentTime) {
+			this.seek({ time: start });
 		}
 
+		this.previewTime = null;
 		this.isPlaying = true;
+		this.speed = speed;
 		this.startTimer();
 		this.notify();
 	}
 
 	pause(): void {
 		this.isPlaying = false;
+		this.speed = 1;
 		this.stopTimer();
 		this.notify();
 	}
@@ -69,6 +73,7 @@ export class PlaybackManager {
 	}
 
 	seek({ time }: { time: MediaTime }): void {
+		this.previewTime = null;
 		this.currentTime = this.clampTimeToTimeline(time);
 		if (this.isPlaying) {
 			this.playbackStartWallTime = performance.now();
@@ -76,6 +81,20 @@ export class PlaybackManager {
 		}
 		this.notify();
 		this.notifySeek(this.currentTime);
+	}
+
+	/**
+	 * A frame to show without moving the playhead, for the mouse passing over the
+	 * timeline. Not announced: the preview reads it on every animation frame.
+	 */
+	setPreviewTime({ time }: { time: MediaTime | null }): void {
+		this.previewTime = time;
+	}
+
+	/** What the preview draws: the hovered frame while paused, else the playhead. */
+	getRenderTime(): MediaTime {
+		if (this.isPlaying) return this.currentTime;
+		return this.previewTime ?? this.currentTime;
 	}
 
 	setVolume({ volume }: { volume: number }): void {
@@ -113,6 +132,22 @@ export class PlaybackManager {
 
 	getIsPlaying(): boolean {
 		return this.isPlaying;
+	}
+
+	/** How fast it plays: 1 is normal, negative is backwards. */
+	getSpeed(): number {
+		return this.speed;
+	}
+
+	getIsLooping(): boolean {
+		return this.isLooping;
+	}
+
+	/** Repeats the marked part, or the whole timeline when nothing is marked. */
+	setLooping({ isLooping }: { isLooping: boolean }): void {
+		if (isLooping === this.isLooping) return;
+		this.isLooping = isLooping;
+		this.notify();
 	}
 
 	getCurrentTime(): MediaTime {
@@ -154,7 +189,8 @@ export class PlaybackManager {
 	private reconcileTimelineScope(): void {
 		const maxTime = this.editor.timeline.getTotalDuration();
 		const nextTime = this.clampTimeToTimeline(this.currentTime);
-		const shouldPause = this.isPlaying && nextTime >= maxTime;
+		const isAtEnd = nextTime >= maxTime && this.speed > 0 && !this.isLooping;
+		const shouldPause = this.isPlaying && (isAtEnd || maxTime <= 0);
 		const timeChanged = nextTime !== this.currentTime;
 
 		if (!timeChanged && !shouldPause) {
@@ -163,10 +199,15 @@ export class PlaybackManager {
 
 		if (shouldPause) {
 			this.isPlaying = false;
+			this.speed = 1;
 			this.stopTimer();
 		}
 
 		this.currentTime = nextTime;
+		if (this.isPlaying) {
+			this.playbackStartTime = nextTime;
+			this.playbackStartWallTime = performance.now();
+		}
 		this.notify();
 
 		if (timeChanged) {
@@ -213,30 +254,57 @@ export class PlaybackManager {
 	private updateTime = (): void => {
 		if (!this.isPlaying) return;
 
-		const fps = this.editor.project.getActive()?.settings.fps;
-		const elapsedSeconds =
-			(performance.now() - this.playbackStartWallTime) / 1000;
-		const rawTime = addMediaTime({
-			a: this.playbackStartTime,
-			b: mediaTimeFromSeconds({ seconds: elapsedSeconds }),
+		const { time, restartsAt, hasEnded } = playedTo({
+			from: this.playbackStartTime,
+			elapsed: (performance.now() - this.playbackStartWallTime) / 1000,
+			speed: this.speed,
+			duration: this.editor.timeline.getTotalDuration(),
+			loop: this.getLoop(),
+			fps: this.editor.project.getActive().settings.fps,
 		});
-		const newTime = fps ? roundFrameTime({ time: rawTime, fps }) : rawTime;
-		const maxTime = this.editor.timeline.getTotalDuration();
 
-		if (newTime >= maxTime) {
+		if (hasEnded) {
 			this.pause();
-			this.currentTime = maxTime;
+			this.currentTime = time;
 			this.notify();
-		this.notifySeek(maxTime);
-		this.dispatchSeekEvent(maxTime);
-		return;
+			this.notifySeek(time);
+			this.dispatchSeekEvent(time);
+			return;
 		}
 
-		this.currentTime = newTime;
-		this.notifyUpdate(newTime);
-		this.dispatchUpdateEvent(newTime);
+		this.currentTime = time;
+		if (restartsAt !== undefined) {
+			this.playbackStartTime = restartsAt;
+			this.playbackStartWallTime = performance.now();
+			// The sound has to jump too.
+			this.notifySeek(time);
+		}
+		this.notifyUpdate(time);
+		this.dispatchUpdateEvent(time);
 		this.playbackTimer = requestAnimationFrame(this.updateTime);
 	};
+
+	private getLoop(): TimeRange | null {
+		if (!this.isLooping) return null;
+		return (
+			getMarkedRange({ editor: this.editor }) ?? {
+				start: ZERO_MEDIA_TIME,
+				end: this.editor.timeline.getTotalDuration(),
+			}
+		);
+	}
+
+	/** Usually the playhead, unless there is nothing left to play from there. */
+	private findStart({ speed, maxTime }: { speed: number; maxTime: MediaTime }): MediaTime {
+		const now = this.currentTime;
+		const loop = this.getLoop();
+		if (loop) {
+			const isInside = speed > 0 ? now >= loop.start && now < loop.end : now > loop.start && now <= loop.end;
+			if (isInside) return now;
+			return speed > 0 ? loop.start : loop.end;
+		}
+		return speed > 0 && now >= maxTime ? ZERO_MEDIA_TIME : now;
+	}
 
 	private clampTimeToTimeline(time: MediaTime): MediaTime {
 		const maxTime = this.editor.timeline.getTotalDuration();

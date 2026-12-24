@@ -46,3 +46,7 @@ export function isTypableDOMElement({
 
 	return false;
 }
+
+export function prefersReducedMotion(): boolean {
+	return matchMedia("(prefers-reduced-motion: reduce)").matches;
+}

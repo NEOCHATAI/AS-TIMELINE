@@ -1,23 +1,15 @@
-import {
-	type WheelEvent as ReactWheelEvent,
-	type RefObject,
-	useEffect,
-	useLayoutEffect,
-	useReducer,
-	useState,
-} from "react";
+import { type RefObject, useEffect, useLayoutEffect, useReducer, useState } from "react";
+import { flushSync } from "react-dom";
 import { useEditor } from "@/editor/use-editor";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
-import { TIMELINE_ZOOM_MIN } from "@/timeline/scale";
-import {
-	ZoomController,
-	type ZoomConfig,
-} from "@/timeline/controllers/zoom-controller";
+import { ZoomController, type ZoomConfig } from "@/timeline/controllers/zoom-controller";
+import type { TimelineView } from "@/timeline/timeline-view";
 import type { MediaTime } from "@/wasm";
 
 interface UseTimelineZoomProps {
+	view: TimelineView;
 	containerRef: RefObject<HTMLDivElement | null>;
-	minZoom?: number;
+	minZoom: number;
 	initialZoom?: number;
 	initialScrollLeft?: number;
 	initialPlayheadTime?: MediaTime;
@@ -25,22 +17,16 @@ interface UseTimelineZoomProps {
 	rulerScrollRef: RefObject<HTMLDivElement | null>;
 }
 
-interface UseTimelineZoomReturn {
-	zoomLevel: number;
-	setZoomLevel: (zoomLevel: number | ((prev: number) => number)) => void;
-	handleWheel: (event: ReactWheelEvent) => void;
-	saveScrollPosition: () => void;
-}
-
 export function useTimelineZoom({
+	view,
 	containerRef,
-	minZoom = TIMELINE_ZOOM_MIN,
+	minZoom,
 	initialZoom,
 	initialScrollLeft,
 	initialPlayheadTime,
 	tracksScrollRef,
 	rulerScrollRef,
-}: UseTimelineZoomProps): UseTimelineZoomReturn {
+}: UseTimelineZoomProps) {
 	const editor = useEditor();
 	const config: ZoomConfig = {
 		minZoom,
@@ -49,23 +35,22 @@ export function useTimelineZoom({
 		getRulerScrollEl: () => rulerScrollRef.current,
 		getCurrentPlayheadTime: () => editor.playback.getCurrentTime(),
 		seek: (time) => editor.playback.seek({ time }),
-		setTimelineViewState: ({ zoomLevel, scrollLeft, playheadTime }) =>
-			editor.project.setTimelineViewState({
-				viewState: {
-					zoomLevel,
-					scrollLeft,
-					playheadTime,
-				},
-			}),
+		setTimelineViewState: (viewState) => editor.project.setTimelineViewState({ viewState }),
 	};
 	const configRef = useCommittedRef(config);
-	const [controller] = useState(
-		() => new ZoomController({ configRef, initialZoom }),
-	);
+	const [controller] = useState(() => new ZoomController({ configRef, initialZoom }));
 	const zoomLevel = controller.zoomLevel;
 
 	const [, rerender] = useReducer((n: number) => n + 1, 0);
-	useEffect(() => controller.subscribe(rerender), [controller]);
+	useEffect(
+		() =>
+			controller.subscribe((isFrame) => {
+				// Drawn in the frame that computed it, or the zoom trails the hand by one.
+				if (isFrame) flushSync(rerender);
+				else rerender();
+			}),
+		[controller],
+	);
 
 	useEffect(() => {
 		controller.reconcileInitialAndMinZoom({ minZoom, initialZoom });
@@ -73,7 +58,8 @@ export function useTimelineZoom({
 
 	useLayoutEffect(() => {
 		controller.applyZoomLayout(zoomLevel);
-	}, [controller, zoomLevel]);
+		view.update();
+	}, [controller, view, zoomLevel]);
 
 	useEffect(() => {
 		return controller.restoreInitialScrollIfNeeded(initialScrollLeft);
@@ -83,14 +69,12 @@ export function useTimelineZoom({
 		controller.restoreInitialPlayheadIfNeeded(initialPlayheadTime);
 	}, [controller, initialPlayheadTime]);
 
-	useEffect(() => controller.bindPreventBrowserZoom(), [controller]);
-
 	useEffect(() => () => controller.destroy(), [controller]);
 
 	return {
 		zoomLevel,
 		setZoomLevel: controller.setZoomLevel,
-		handleWheel: controller.handleWheel,
+		glideTo: controller.glideTo,
 		saveScrollPosition: controller.saveScrollPosition,
 	};
 }

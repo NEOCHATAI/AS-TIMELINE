@@ -346,7 +346,7 @@ describe("mask snapping", () => {
 		// bounds.width=200 → localCanvasSize.width/2=100 is the right snap target.
 		// width=0.4, scale=1 → aabbHalfW = (0.4*200)/2 * 1 = 40.
 		// At scale=2.48 → rightEdge=0+40*2.48=99.2; |99.2-100|=0.8 < threshold(8)
-		// → snaps to scale=1*(100/40)=2.5; line at position 100.
+		// → snaps to scale=1*(100/40)=2.5. Both sides arrive at once, so both show a line.
 		const result = snapBoxMaskInteraction({
 			handleId: { kind: "scale" },
 			startParams: buildRectangleParams({ scale: 1 }),
@@ -357,10 +357,19 @@ describe("mask snapping", () => {
 		});
 
 		expect(result.params.scale).toBe(2.5);
-		expect(result.activeLines).toEqual([{ type: "vertical", position: 100 }]);
+		expect(result.activeLines).toEqual([
+			{ type: "vertical", position: -100 },
+			{ type: "vertical", position: 100 },
+		]);
 	});
 
 	test("snaps text mask movement using intrinsic text bounds", () => {
+		// Tests have no canvas to measure text with, and its exact width doesn't matter.
+		const { OffscreenCanvas: before } = globalThis;
+		const measureText = (text: string) => ({ width: text.length * 10, actualBoundingBoxAscent: 14, actualBoundingBoxDescent: 4 });
+		globalThis.OffscreenCanvas = class {
+			getContext = () => ({ measureText, save() {}, restore() {} });
+		} as unknown as typeof OffscreenCanvas;
 		const params = buildTextMaskParams({
 			centerX: 0.03,
 			centerY: -0.04,
@@ -373,6 +382,7 @@ describe("mask snapping", () => {
 			canvasSize,
 			snapThreshold,
 		});
+		globalThis.OffscreenCanvas = before;
 
 		expect(result?.params.centerX).toBe(0);
 		expect(result?.params.centerY).toBe(0);
@@ -504,6 +514,16 @@ describe("custom mask point insertion", () => {
 			outX: 0,
 			outY: 0,
 		});
+	});
+
+	test("keeps a curved segment's shape when it is split", () => {
+		const [a, b, c] = buildFreeformPathMaskParams().path;
+		const points = [{ ...a, outX: 0.1, outY: -0.1 }, { ...b, inX: -0.1, inY: -0.1 }, c];
+		const [start, added, end] = insertPointIntoFreeformSegment({ points, segmentIndex: 0, pointId: "new", t: 0.5, closed: true });
+		expect(added.y).toBeCloseTo(-0.175, 6);
+		expect([start.outX, start.outY]).toEqual([expect.closeTo(0.05, 6), expect.closeTo(-0.05, 6)]);
+		expect([added.inX, added.outX]).toEqual([expect.closeTo(-0.075, 6), expect.closeTo(0.075, 6)]);
+		expect([end.inX, end.inY]).toEqual([expect.closeTo(-0.05, 6), expect.closeTo(-0.05, 6)]);
 	});
 
 	test("builds updated custom mask params for a clicked segment", () => {

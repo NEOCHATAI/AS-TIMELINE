@@ -238,6 +238,10 @@ function getPressedKey(ev: KeyboardEvent): Key | null {
 	if (code === "Space" || raw === " " || raw === "spacebar" || raw === "space")
 		return "space";
 
+	// Zoom keys by position, so Shift or the number pad don't change their name.
+	if (code === "Equal" || code === "NumpadAdd") return "=";
+	if (code === "Minus" || code === "NumpadSubtract") return "-";
+
 	if (raw === "arrowup") return "up";
 	if (raw === "arrowdown") return "down";
 	if (raw === "arrowleft") return "left";

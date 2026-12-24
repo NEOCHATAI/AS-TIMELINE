@@ -3,6 +3,8 @@ import { effectsRegistry, resolveEffectPasses } from "@/effects";
 import { buildDefaultParamValues } from "@/params/registry";
 import type { ParamValues } from "@/params";
 import { gpuRenderer } from "./gpu-renderer";
+import { fxRenderer } from "./fx/fx-renderer";
+import { drawStill, onStillsReady } from "@/packs/stills";
 
 const PREVIEW_SIZE = 160;
 const PREVIEW_IMAGE_PATH = "/effects/preview.jpg";
@@ -18,9 +20,14 @@ class EffectPreviewService {
 		this.loadPreviewImage();
 	}
 
+	/** Also calls back when the ready-made stills of library effects arrive. */
 	onPreviewImageReady({ callback }: { callback: () => void }): () => void {
 		this.onReadyCallbacks.add(callback);
-		return () => this.onReadyCallbacks.delete(callback);
+		const stop = onStillsReady(callback);
+		return () => {
+			this.onReadyCallbacks.delete(callback);
+			stop();
+		};
 	}
 
 	renderPreview({
@@ -28,11 +35,14 @@ class EffectPreviewService {
 		params,
 		targetCanvas,
 		uniformDimensions,
+		seconds,
 	}: {
 		effectType: string;
 		params: ParamValues;
 		targetCanvas: HTMLCanvasElement;
 		uniformDimensions?: { width: number; height: number };
+		/** Plays the effect instead of showing its still. */
+		seconds?: number;
 	}): void {
 		const size = PREVIEW_SIZE;
 		const targetCtx = targetCanvas.getContext(
@@ -53,23 +63,38 @@ class EffectPreviewService {
 
 		try {
 			const definition = effectsRegistry.get(effectType);
+			const { pack } = definition;
+			if (pack && Object.keys(params).length === 0) {
+				if (seconds !== undefined) fxRenderer.prepare(pack);
+				if (seconds === undefined || !fxRenderer.isPrepared(pack)) {
+					const still = drawStill({ context: targetCtx, type: effectType, size });
+					if (still === "loading") targetCtx.drawImage(source, 0, 0, size, size);
+					if (still !== "none") return;
+				}
+			}
 			const resolvedParams =
 				Object.keys(params).length > 0
 					? params
-					: buildDefaultParamValues(definition.params);
+					: { ...buildDefaultParamValues(definition.params), ...definition.sample };
 
-			const passes = resolveEffectPasses({
-				definition,
-				effectParams: resolvedParams,
-				width: uniformDimensions?.width ?? size,
-				height: uniformDimensions?.height ?? size,
-			});
-			const result = this.applyGpuEffect({
-				source,
-				width: size,
-				height: size,
-				passes,
-			});
+			const result = definition.renderer.gpu
+				? fxRenderer.apply({
+						source,
+						width: size,
+						height: size,
+						effects: [{ type: effectType, params: resolvedParams, time: seconds ?? 0.35 }],
+					})
+				: this.applyGpuEffect({
+						source,
+						width: size,
+						height: size,
+						passes: resolveEffectPasses({
+							definition,
+							effectParams: resolvedParams,
+							width: uniformDimensions?.width ?? size,
+							height: uniformDimensions?.height ?? size,
+						}),
+					});
 
 			targetCtx.drawImage(result, 0, 0, size, size);
 		} catch (error) {

@@ -1,0 +1,13 @@
+// Test DCTL: a Resolve transition with a soft vertical edge.
+DEFINE_UI_PARAMS(softness, Softness, DCTLUI_SLIDER_FLOAT, 0.1, 0.0, 0.5, 0.01)
+
+__DEVICE__ float4 transition(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_FromTexR, __TEXTURE__ p_FromTexG, __TEXTURE__ p_FromTexB, __TEXTURE__ p_FromTexA, __TEXTURE__ p_ToTexR, __TEXTURE__ p_ToTexG, __TEXTURE__ p_ToTexB, __TEXTURE__ p_ToTexA)
+{
+	float x = (float)p_X / (float)(p_Width - 1);
+	float edge = TRANSITION_PROGRESS * (1.0f + 2.0f * softness) - softness;
+	float mixing = 1.0f - _saturatef((x - edge) / _fmaxf(softness, 0.0001f) * 0.5f + 0.5f);
+	float r = _mix(_tex2D(p_FromTexR, p_X, p_Y), _tex2D(p_ToTexR, p_X, p_Y), mixing);
+	float g = _mix(_tex2D(p_FromTexG, p_X, p_Y), _tex2D(p_ToTexG, p_X, p_Y), mixing);
+	float b = _mix(_tex2D(p_FromTexB, p_X, p_Y), _tex2D(p_ToTexB, p_X, p_Y), mixing);
+	return make_float4(r, g, b, 1.0f);
+}

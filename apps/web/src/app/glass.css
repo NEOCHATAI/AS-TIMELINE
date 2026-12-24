@@ -1,0 +1,583 @@
+/*
+ * AS: TIMELINE look: liquid glass, dark and light. Springs, refraction and the
+ * lit rim follow the way light behaves in iOS.
+ *
+ * Three materials, used on purpose:
+ *   .panel        Large resting surfaces. Translucent over a still backdrop, with
+ *                 a lit rim. No live blur: they never cover anything that moves.
+ *   .glass        Controls that float over moving content (video, scrolling
+ *                 thumbnails). Live blur, plus the lens from <LiquidGlass>.
+ *   menus/dialogs Short-lived, so they get the strongest blur.
+ *
+ * Greys are neutral so footage is judged against grey, never against a tint.
+ * Motion only uses opacity and transforms, and nothing animates timeline clips.
+ */
+
+@font-face {
+	font-family: "Inter Variable";
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url("./fonts/InterVariable.woff2") format("woff2");
+}
+
+:root {
+	color-scheme: light;
+	--spring: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
+	--glide: cubic-bezier(0.2, 0.9, 0.25, 1);
+
+	--ink: #1c1c1e;
+	--accent-color: #0071e3;
+	--rec: #ff3b30;
+	--ok: #28a745;
+
+	--background: #f4f4f7;
+	--foreground: var(--ink);
+	--card: rgba(255, 255, 255, 0.7);
+	--card-foreground: var(--ink);
+	--popover: rgba(250, 250, 252, 0.78);
+	--popover-hover: rgba(0, 113, 227, 0.12);
+	--popover-foreground: var(--ink);
+	--primary: var(--accent-color);
+	--primary-foreground: #ffffff;
+	--secondary: rgba(0, 113, 227, 0.12);
+	--secondary-border: transparent;
+	--secondary-foreground: #0062c4;
+	--muted: rgba(120, 120, 128, 0.22);
+	--muted-foreground: #5f6067;
+	--accent: rgba(118, 118, 128, 0.12);
+	--accent-foreground: var(--ink);
+	--border: rgba(60, 60, 67, 0.13);
+	--input: rgba(118, 118, 128, 0.12);
+	--ring: var(--accent-color);
+	--destructive: #d70015;
+
+	--panel-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.66));
+	--panel-rim:
+		inset 0 1px 0.5px rgba(255, 255, 255, 1), inset 0 -0.5px 0.5px rgba(255, 255, 255, 0.7),
+		0 0 0 0.5px rgba(30, 32, 44, 0.12), 0 10px 30px -18px rgba(30, 32, 60, 0.3);
+	--glass-fill: rgba(255, 255, 255, 0.5);
+	--rim: #fff;
+	--rim-low: rgba(255, 255, 255, 0.45);
+	--rim-glow: rgba(255, 255, 255, 0.75);
+	--glass-rim: 0 0 0 0.5px rgba(30, 32, 44, 0.12), 0 6px 22px -8px rgba(30, 32, 60, 0.32);
+	--thumb-fill: rgba(255, 255, 255, 0.95);
+	--thumb-rim:
+		inset 0 1px 0 #fff, 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 2px 7px -1px rgba(0, 0, 0, 0.2);
+	--stage: radial-gradient(120% 90% at 50% 0%, #3a3b3f 0%, #26272a 75%);
+	--track-row: rgba(118, 118, 128, 0.07);
+	--scroll-thumb: rgba(60, 60, 67, 0.28);
+}
+
+.dark {
+	color-scheme: dark;
+	--ink: #f5f5f7;
+	--accent-color: #0a84ff;
+	--rec: #ff453a;
+	--ok: #30d158;
+
+	--background: #17181b;
+	--card: rgba(255, 255, 255, 0.06);
+	--popover: rgba(40, 41, 46, 0.72);
+	--popover-hover: rgba(255, 255, 255, 0.13);
+	--secondary: rgba(10, 132, 255, 0.24);
+	--secondary-foreground: #6cb8ff;
+	--muted: rgba(120, 120, 128, 0.36);
+	--muted-foreground: #a4a5ad;
+	--accent: rgba(120, 120, 128, 0.24);
+	--border: rgba(255, 255, 255, 0.09);
+	--input: rgba(120, 120, 128, 0.24);
+	--destructive: #ff6961;
+
+	--panel-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.05));
+	--panel-rim:
+		inset 0 1px 0.5px rgba(255, 255, 255, 0.17), inset 0 -0.5px 0.5px rgba(255, 255, 255, 0.06),
+		inset 0 0 0 0.5px rgba(255, 255, 255, 0.06), 0 0 0 0.5px rgba(0, 0, 0, 0.55),
+		0 14px 34px -18px rgba(0, 0, 0, 0.9);
+	--glass-fill: rgba(40, 42, 50, 0.44);
+	--rim: rgba(255, 255, 255, 0.5);
+	--rim-low: rgba(255, 255, 255, 0.07);
+	--rim-glow: rgba(255, 255, 255, 0.16);
+	--glass-rim: 0 0 0 0.5px rgba(0, 0, 0, 0.45), 0 10px 28px -8px rgba(0, 0, 0, 0.6);
+	--thumb-fill: rgba(128, 130, 142, 0.62);
+	--thumb-rim:
+		inset 0 1px 0.5px rgba(255, 255, 255, 0.35), inset 0 0 0 0.5px rgba(255, 255, 255, 0.08),
+		0 2px 8px -1px rgba(0, 0, 0, 0.5);
+	--stage: radial-gradient(120% 90% at 50% 0%, #1d1e21 0%, #0c0d0e 75%);
+	--track-row: rgba(255, 255, 255, 0.028);
+	--scroll-thumb: rgba(255, 255, 255, 0.22);
+}
+
+.panel,
+.dark .panel {
+	--foreground: var(--ink);
+	--card-foreground: var(--ink);
+	--accent-foreground: var(--ink);
+	--primary-foreground: #ffffff;
+	--secondary-border: transparent;
+	--ring: var(--accent-color);
+	--destructive-foreground: #ffffff;
+}
+
+.panel {
+	--background: #fafafc;
+	--card: rgba(255, 255, 255, 0.6);
+	--secondary: rgba(0, 113, 227, 0.12);
+	--secondary-foreground: #0062c4;
+	--muted: rgba(120, 120, 128, 0.22);
+	--muted-foreground: #5f6067;
+	--accent: rgba(118, 118, 128, 0.12);
+	--border: rgba(60, 60, 67, 0.11);
+	--input: rgba(118, 118, 128, 0.12);
+}
+
+.dark .panel {
+	--background: #1f2024;
+	--card: rgba(255, 255, 255, 0.05);
+	--secondary: rgba(10, 132, 255, 0.24);
+	--secondary-foreground: #6cb8ff;
+	--muted: rgba(120, 120, 128, 0.36);
+	--muted-foreground: #a4a5ad;
+	--accent: rgba(120, 120, 128, 0.24);
+	--border: rgba(255, 255, 255, 0.08);
+	--input: rgba(120, 120, 128, 0.24);
+}
+
+html { background: #e6e7ec; }
+html.dark { background: #0d0e11; }
+
+body,
+.dark body {
+	background: transparent;
+	font-family: -apple-system, "SF Pro Text", "Inter Variable", "Segoe UI Variable Text", system-ui, sans-serif;
+	letter-spacing: -0.008em;
+}
+
+/* Something for the glass to be glass in front of. Still, and close to grey. */
+.backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: -1;
+	overflow: hidden;
+	pointer-events: none;
+	contain: strict;
+	background:
+		radial-gradient(55% 60% at 8% -8%, rgba(150, 180, 255, 0.4), transparent 70%),
+		radial-gradient(45% 55% at 98% 6%, rgba(255, 196, 172, 0.36), transparent 70%),
+		radial-gradient(60% 55% at 82% 110%, rgba(190, 172, 255, 0.3), transparent 70%),
+		radial-gradient(50% 50% at 10% 108%, rgba(160, 226, 226, 0.32), transparent 70%),
+		linear-gradient(180deg, #eceef3, #e2e4ea);
+}
+
+.dark .backdrop {
+	background:
+		radial-gradient(55% 60% at 6% -10%, rgba(62, 92, 180, 0.3), transparent 70%),
+		radial-gradient(45% 50% at 100% 0%, rgba(170, 74, 92, 0.2), transparent 70%),
+		radial-gradient(60% 55% at 84% 112%, rgba(98, 66, 176, 0.24), transparent 70%),
+		radial-gradient(50% 50% at 6% 110%, rgba(22, 110, 124, 0.22), transparent 70%),
+		linear-gradient(180deg, #111216, #0b0c0e);
+}
+
+/* While editing, the colour steps back so the picture is the only colour. */
+body:has(.editor-shell) .backdrop { filter: saturate(0.55); }
+
+/* Surfaces. */
+.panel {
+	border: 0;
+	border-radius: 20px;
+	background: var(--panel-fill);
+	box-shadow: var(--panel-rim);
+}
+
+.panel div.bg-background { background-color: transparent; }
+
+.glass {
+	--lx: 30%;
+	--ly: 0%;
+	border: 0;
+	isolation: isolate;
+	background: var(--glass-fill);
+	box-shadow: var(--glass-rim);
+}
+
+/* The frost has its own layer, so menus opened from inside still see the page. */
+.glass::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	border-radius: inherit;
+	backdrop-filter: blur(24px) saturate(1.7);
+}
+
+/* <LiquidGlass>: clear glass that bends what is behind it. */
+.glass[data-lens] { background: color-mix(in srgb, var(--glass-fill) 52%, transparent); }
+.glass[data-lens]::before { backdrop-filter: var(--lens); }
+
+/* The rim is bright where the light comes from: the pointer, or above. */
+.glass::after,
+[data-radix-popper-content-wrapper] > :not([data-tooltip])::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: 2;
+	padding: 1px;
+	border-radius: inherit;
+	pointer-events: none;
+	background:
+		radial-gradient(180px 120px at var(--lx, 30%) var(--ly, 0%), var(--rim), transparent 72%),
+		linear-gradient(160deg, var(--rim) 0%, var(--rim-low) 26%, var(--rim-low) 70%, var(--rim-glow) 100%);
+	mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+	opacity: 0.85;
+}
+
+.titlebar {
+	-webkit-app-region: drag;
+	padding-left: max(0.75rem, env(titlebar-area-x, 0px));
+	padding-right: max(0.75rem, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 0.5rem));
+}
+
+.titlebar :is(button, input, a, [role="button"], [role="tablist"]),
+[data-radix-popper-content-wrapper],
+[role="dialog"],
+[role="alertdialog"] {
+	-webkit-app-region: no-drag;
+}
+
+.preview-stage {
+	border-radius: 14px;
+	background: var(--stage);
+	box-shadow: inset 0 1px 8px rgba(0, 0, 0, 0.35), inset 0 0 0 0.5px rgba(255, 255, 255, 0.05);
+}
+
+/* The one tinted-glass button on a screen. */
+.primary-fill {
+	color: #fff;
+	background: linear-gradient(180deg, color-mix(in oklab, var(--accent-color) 88%, white), var(--accent-color));
+	box-shadow:
+		inset 0.5px 1px 0.5px rgba(255, 255, 255, 0.5), inset -0.5px -1px 0.5px rgba(255, 255, 255, 0.2),
+		0 0 0 0.5px color-mix(in oklab, var(--accent-color) 70%, black), 0 5px 14px -6px var(--accent-color);
+}
+
+.primary-fill:hover:not(:disabled) { filter: brightness(1.09); }
+
+/* Quick colour change, springy press. */
+.press {
+	transition: background-color 120ms ease-out, color 120ms ease-out, filter 120ms ease-out, scale 260ms var(--spring);
+}
+
+.press:active:not(:disabled) { scale: 0.94; transition-duration: 60ms; }
+
+/* Segmented control: the selected lens slides between segments. */
+.segmented {
+	position: relative;
+	display: flex;
+	gap: 2px;
+	padding: 3px;
+	border-radius: 999px;
+	background: var(--accent);
+}
+
+.segmented.is-floating { background: transparent; }
+
+.segmented-thumb {
+	position: absolute;
+	top: 3px;
+	bottom: 3px;
+	left: 0;
+	border-radius: 999px;
+	background: var(--thumb-fill);
+	box-shadow: var(--thumb-rim);
+	transition: translate 380ms var(--spring), width 300ms var(--glide);
+	will-change: translate;
+}
+
+.segmented-item {
+	position: relative;
+	z-index: 1;
+	display: inline-flex;
+	flex: 1 1 auto;
+	align-items: center;
+	justify-content: center;
+	gap: 0.4rem;
+	min-width: 0;
+	height: 1.65rem;
+	padding: 0 0.8rem;
+	border-radius: 999px;
+	cursor: pointer;
+	font-size: 0.79rem;
+	font-weight: 550;
+	white-space: nowrap;
+	color: var(--muted-foreground);
+	transition: color 140ms ease-out;
+}
+
+/* A strip of icons gives its room to the chosen one, which shows its whole name. */
+.segmented.is-icons .segmented-item { padding: 0 0.4rem; }
+.segmented.is-icons .segmented-item[aria-selected="true"] { flex-shrink: 0; padding: 0 0.7rem; }
+
+.segmented-item:hover { color: var(--foreground); }
+.segmented-item[aria-selected="true"] { color: var(--foreground); }
+.segmented-item svg { width: 0.95rem; height: 0.95rem; flex-shrink: 0; }
+
+/* Library rail. */
+.rail-item {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 0.22rem;
+	width: 100%;
+	padding: 0.5rem 0.15rem 0.4rem;
+	border-radius: 13px;
+	cursor: pointer;
+	font-size: 0.655rem;
+	font-weight: 550;
+	color: var(--muted-foreground);
+}
+
+.rail-item svg { width: 1.2rem; height: 1.2rem; }
+.rail-item:hover { color: var(--foreground); background: color-mix(in srgb, var(--accent) 60%, transparent); }
+
+.rail-item[aria-selected="true"] {
+	color: var(--foreground);
+	background: var(--thumb-fill);
+	box-shadow: var(--thumb-rim);
+}
+
+/* Grouped list, as in Settings: a card of rows. */
+.group-card {
+	overflow: hidden;
+	border-radius: 14px;
+	background: var(--card);
+	box-shadow: inset 0 0 0 0.5px var(--border);
+}
+
+/* Sliders. The knob is a drop of glass. */
+.slider-track {
+	position: relative;
+	width: 100%;
+	height: 5px;
+	overflow: hidden;
+	border-radius: 999px;
+	background: var(--muted);
+}
+
+.slider-knob {
+	display: block;
+	width: 20px;
+	height: 15px;
+	border-radius: 999px;
+	background: #fff;
+	box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.28);
+	transition: scale 240ms var(--spring), background-color 160ms ease-out;
+}
+
+.slider-knob:hover { scale: 1.08; }
+
+.slider-knob:active {
+	scale: 1.28;
+	background: rgba(255, 255, 255, 0.35);
+	box-shadow:
+		inset 0.5px 1px 1px rgba(255, 255, 255, 0.95), inset -0.5px -1px 1px rgba(255, 255, 255, 0.6),
+		0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+/* Agents. */
+.agent-dot {
+	width: 8px;
+	height: 8px;
+	flex-shrink: 0;
+	border-radius: 50%;
+	background: var(--ok);
+	box-shadow: 0 0 7px color-mix(in srgb, var(--ok) 80%, transparent);
+}
+
+.agent-dot.is-off { background: var(--muted-foreground); box-shadow: none; opacity: 0.6; }
+.agent-dot.is-idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted-foreground); }
+
+.agent-dot.is-busy {
+	background: var(--accent-color);
+	box-shadow: 0 0 9px var(--accent-color);
+	animation: agent-pulse 900ms ease-in-out infinite;
+}
+
+.agent-command {
+	padding: 0.65rem 0.75rem;
+	border-radius: 12px;
+	font-family: "SF Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+	font-size: 0.7rem;
+	line-height: 1.55;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	user-select: text;
+	background: var(--accent);
+}
+
+/* What an agent says, written in Markdown. */
+.agent-text > * + * { margin-top: 0.55em; }
+.agent-text :is(ul, ol) { padding-left: 1.25em; }
+.agent-text ul { list-style: disc; }
+.agent-text ol { list-style: decimal; }
+.agent-text :is(h1, h2, h3, strong) { font-weight: 600; }
+.agent-text a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
+.agent-text :is(code, pre) { font-family: "SF Mono", ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.9em; }
+.agent-text pre { overflow-x: auto; padding: 0.6rem 0.75rem; border-radius: 12px; background: var(--accent); }
+
+.transition-controls {
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+	padding: 0.75rem;
+	border-radius: 14px;
+	background: var(--card);
+	box-shadow: inset 0 0 0 0.5px var(--border);
+}
+
+/* Timeline. */
+.track-row { background: var(--track-row); }
+
+.clip {
+	border-radius: 9px;
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+}
+
+.clip.is-selected {
+	box-shadow: inset 0 0 0 2px #fff, 0 0 0 1.5px var(--accent-color), 0 4px 14px -4px color-mix(in srgb, var(--accent-color) 70%, transparent);
+}
+
+.transition-mark {
+	position: absolute;
+	top: 0;
+	left: 0;
+	border-radius: 9px 0 0 9px;
+	pointer-events: none;
+	background: linear-gradient(105deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.08) 70%);
+	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+}
+
+.transition-mark.is-out {
+	right: 0;
+	left: auto;
+	border-radius: 0 9px 9px 0;
+	transform: scaleX(-1);
+}
+
+.playhead-line { background: var(--rec); }
+
+.playhead-knob {
+	border-radius: 5px 5px 7px 7px;
+	background: var(--rec);
+	box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.55), 0 0 0 0.5px rgba(0, 0, 0, 0.3), 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.skim-line {
+	width: 1px;
+	background: color-mix(in srgb, var(--ink) 75%, transparent);
+	box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--background) 60%, transparent);
+}
+
+.project-card { transition: translate 300ms var(--spring), scale 300ms var(--spring); }
+.project-card:hover { translate: 0 -3px; }
+
+/* Floating layers. */
+[data-radix-popper-content-wrapper] > * {
+	border: 0;
+	border-radius: 16px;
+	background-color: var(--popover);
+	box-shadow: var(--glass-rim), 0 24px 60px -20px rgba(0, 0, 0, 0.45);
+	backdrop-filter: blur(34px) saturate(190%);
+}
+
+[data-radix-popper-content-wrapper] > [role="tooltip"],
+[data-radix-popper-content-wrapper] > [data-tooltip] { border-radius: 10px; }
+
+[role="dialog"]:not([data-radix-popper-content-wrapper] *),
+[role="alertdialog"] {
+	border: 0;
+	border-radius: 24px;
+	background-color: var(--popover);
+	box-shadow: var(--glass-rim), 0 40px 90px -30px rgba(0, 0, 0, 0.6);
+	backdrop-filter: blur(40px) saturate(190%);
+}
+
+[data-radix-popper-content-wrapper] > :not([data-state="closed"]) {
+	transform-origin: var(--radix-popper-transform-origin, top);
+	animation: pop-in 280ms var(--spring);
+}
+
+[role="dialog"][data-state="open"]:not([data-radix-popper-content-wrapper] *),
+[role="alertdialog"][data-state="open"] { animation: dialog-in 340ms var(--spring); }
+
+.editor-shell .panel { animation: panel-in 460ms var(--glide) backwards; }
+.editor-shell [data-panel]:nth-of-type(3) .panel { animation-delay: 40ms; }
+.editor-shell [data-panel]:nth-of-type(5) .panel { animation-delay: 80ms; }
+.editor-shell section.panel { animation-delay: 110ms; }
+
+/* Dragging the gap between panels. */
+[data-panel-resize-handle-id]::before {
+	content: "";
+	position: absolute;
+	z-index: 5;
+	width: 4px;
+	height: 38px;
+	border-radius: 999px;
+	background: var(--muted-foreground);
+	opacity: 0;
+	transition: opacity 140ms ease-out;
+}
+
+[data-panel-group-direction="vertical"][data-panel-resize-handle-id]::before { width: 38px; height: 4px; }
+[data-panel-resize-handle-id][data-resize-handle-state="hover"]::before { opacity: 0.55; }
+[data-panel-resize-handle-id][data-resize-handle-state="drag"]::before { opacity: 1; }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+
+::-webkit-scrollbar-thumb {
+	border: 3px solid transparent;
+	border-radius: 999px;
+	background: var(--scroll-thumb) padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover { border-width: 2px; }
+
+.keycap {
+	display: inline-block;
+	min-width: 1.45rem;
+	margin-left: 0.35rem;
+	padding: 0.05rem 0.38rem;
+	border-radius: 0.4rem;
+	background: color-mix(in oklab, currentColor 11%, transparent);
+	box-shadow: inset 0 -1px 0 color-mix(in oklab, currentColor 16%, transparent);
+	font-family: inherit;
+	font-size: 0.68rem;
+	font-weight: 550;
+	line-height: 1.2rem;
+	text-align: center;
+	white-space: nowrap;
+}
+
+.keycap + .keycap { margin-left: 0; }
+
+.tabular { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+
+@keyframes pop-in { from { opacity: 0; scale: 0.94; translate: 0 -5px; } }
+@keyframes dialog-in { from { opacity: 0; scale: 0.95; } }
+@keyframes panel-in { from { opacity: 0; scale: 0.985; } }
+@keyframes agent-pulse { 50% { scale: 1.45; opacity: 0.65; } }
+
+@media (prefers-reduced-motion: reduce) {
+	*, *::before, *::after {
+		animation-duration: 1ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 1ms !important;
+	}
+}
+
+/* System setting "reduce transparency", or the switch in Settings. */
+@media (prefers-reduced-transparency: reduce) {
+	:root { --glass-fill: #f6f6f9; --popover: #fbfbfd; }
+	.dark { --glass-fill: #2b2c31; --popover: #2a2b30; }
+	.glass::before, [data-radix-popper-content-wrapper] > *, [role="dialog"], [role="alertdialog"] { backdrop-filter: none !important; }
+}

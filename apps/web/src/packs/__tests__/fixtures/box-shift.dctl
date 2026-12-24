@@ -1,0 +1,21 @@
+// Test DCTL: reads neighbours from the picture. p_Y = 0 is the top row.
+DEFINE_UI_PARAMS(shift, Shift, DCTLUI_SLIDER_INT, 0, -200, 200, 1)
+DEFINE_UI_PARAMS(radius, Radius, DCTLUI_SLIDER_INT, 0, 0, 6, 1)
+
+__DEVICE__ float3 read(__TEXTURE__ r, __TEXTURE__ g, __TEXTURE__ b, float x, float y)
+{
+	return make_float3(_tex2D(r, x, y), _tex2D(g, x, y), _tex2D(b, x, y));
+}
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB)
+{
+	float3 total = make_float3(0, 0, 0);
+	int count = 0;
+	for (int y = -radius; y <= radius; y++) {
+		for (int x = -radius; x <= radius; x++) {
+			total += read(p_TexR, p_TexG, p_TexB, p_X + x, p_Y + y + shift);
+			count++;
+		}
+	}
+	return total / count;
+}

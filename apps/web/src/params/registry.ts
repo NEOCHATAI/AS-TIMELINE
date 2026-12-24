@@ -11,6 +11,10 @@ import type {
 } from "@/timeline";
 import { DEFAULTS } from "@/timeline/defaults";
 import { VOLUME_DB_MAX, VOLUME_DB_MIN } from "@/timeline/audio-constants";
+import { audioFxParams } from "@/audio-fx/params";
+import { textAnimationParams } from "@/text/animation/params";
+import { spaceParams } from "@/space/clip-params";
+import { FONT_WEIGHT_OPTIONS, textStyleParams } from "@/text/style-params";
 import {
 	CORNER_RADIUS_MAX,
 	CORNER_RADIUS_MIN,
@@ -135,6 +139,7 @@ const visualElementParams: ElementParamDefinition[] = [
 		max: 360,
 		step: 1,
 	},
+	...spaceParams,
 	{
 		key: "opacity",
 		label: "Opacity",
@@ -171,6 +176,7 @@ const audioElementParams: ElementParamDefinition[] = [
 		default: false,
 		keyframable: false,
 	},
+	...audioFxParams,
 ];
 
 const textElementParams: ElementParamDefinition[] = [
@@ -193,8 +199,8 @@ const textElementParams: ElementParamDefinition[] = [
 		label: "Font Size",
 		type: "number",
 		default: 15,
-		min: 1,
-		step: 1,
+		min: 0.5,
+		step: 0.1,
 	},
 	{
 		key: "color",
@@ -220,10 +226,7 @@ const textElementParams: ElementParamDefinition[] = [
 		type: "select",
 		default: "normal",
 		keyframable: false,
-		options: [
-			{ value: "normal", label: "Normal" },
-			{ value: "bold", label: "Bold" },
-		],
+		options: FONT_WEIGHT_OPTIONS,
 	},
 	{
 		key: "fontStyle",
@@ -324,6 +327,8 @@ const textElementParams: ElementParamDefinition[] = [
 		step: 1,
 		dependencies: [{ param: "background.enabled", equals: true }],
 	},
+	...textStyleParams,
+	...textAnimationParams,
 ];
 
 export const elementParamRegistry = new DefinitionRegistry<

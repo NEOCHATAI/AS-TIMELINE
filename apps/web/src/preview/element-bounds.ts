@@ -1,5 +1,11 @@
 import type { SceneTracks, TimelineElement } from "@/timeline";
 import type { MediaAsset } from "@/media/types";
+import { pictureTracks } from "@/compositing/clips";
+import { isController } from "@/compositing/controller";
+import { hasPlace } from "@/compositing/matte";
+import { carry } from "@/compositing/pose";
+import { createRig, type Rig } from "@/compositing/rig";
+import type { Matrix } from "@/text/animation/matrix";
 import { STICKER_INTRINSIC_SIZE_FALLBACK } from "@/stickers/intrinsic-size";
 import { DEFAULT_GRAPHIC_SOURCE_SIZE } from "@/graphics";
 import { measureTextElement } from "@/text/measure-element";
@@ -7,7 +13,11 @@ import {
 	getElementLocalTime,
 } from "@/animation";
 import { resolveTransformAtTime } from "@/rendering/animation-values";
-import { buildTransformFromParams } from "@/rendering";
+import { buildTransformFromParams, type Transform } from "@/rendering";
+import { placeCamera } from "@/space/camera";
+import { cameraAt } from "@/space/camera-layer";
+import { resolveClipSpace } from "@/space/clip-space";
+import { standUp, type Standing } from "@/space/standing-bounds";
 
 export interface ElementBounds {
 	cx: number;
@@ -21,7 +31,12 @@ export interface ElementWithBounds {
 	trackId: string;
 	elementId: string;
 	element: TimelineElement;
+	/** For a 3D clip: around the place the camera sees it, without the slant. */
 	bounds: ElementBounds;
+	/** Set for a clip that stands in space. */
+	standing?: Standing;
+	/** What the clip it moves with does to it. Its own position counts before this. */
+	carriedBy?: Matrix;
 }
 
 function getVisualElementBounds({
@@ -111,11 +126,14 @@ function getElementBounds({
 	canvasSize,
 	mediaAsset,
 	localTime,
+	transform,
 }: {
 	element: TimelineElement;
 	canvasSize: { width: number; height: number };
 	mediaAsset?: MediaAsset | null;
 	localTime: number;
+	/** Where it lies, moved by the clip it hangs on. */
+	transform: Transform;
 }): ElementBounds | null {
 	if (element.type === "audio" || element.type === "effect") return null;
 	if ("hidden" in element && element.hidden) return null;
@@ -123,11 +141,6 @@ function getElementBounds({
 	const { width: canvasWidth, height: canvasHeight } = canvasSize;
 
 	if (element.type === "video" || element.type === "image") {
-		const transform = resolveTransformAtTime({
-			baseTransform: buildTransformFromParams({ params: element.params }),
-			animations: element.animations,
-			localTime,
-		});
 		const sourceWidth = mediaAsset?.width ?? canvasWidth;
 		const sourceHeight = mediaAsset?.height ?? canvasHeight;
 		return getVisualElementBounds({
@@ -140,11 +153,6 @@ function getElementBounds({
 	}
 
 	if (element.type === "sticker") {
-		const transform = resolveTransformAtTime({
-			baseTransform: buildTransformFromParams({ params: element.params }),
-			animations: element.animations,
-			localTime,
-		});
 		return getVisualElementBounds({
 			canvasWidth,
 			canvasHeight,
@@ -155,11 +163,6 @@ function getElementBounds({
 	}
 
 	if (element.type === "graphic") {
-		const transform = resolveTransformAtTime({
-			baseTransform: buildTransformFromParams({ params: element.params }),
-			animations: element.animations,
-			localTime,
-		});
 		return getVisualElementBounds({
 			canvasWidth,
 			canvasHeight,
@@ -170,12 +173,6 @@ function getElementBounds({
 	}
 
 	if (element.type === "text") {
-		const transform = resolveTransformAtTime({
-			baseTransform: buildTransformFromParams({ params: element.params }),
-			animations: element.animations,
-			localTime,
-		});
-
 		const canvas = document.createElement("canvas");
 		const ctx = canvas.getContext("2d");
 		if (!ctx) return null;
@@ -263,6 +260,13 @@ export function getVisibleElementsWithBounds({
 	].reverse();
 
 	const result: ElementWithBounds[] = [];
+	const camera = placeCamera({ settings: cameraAt({ tracks, time: currentTime }), canvas: canvasSize });
+	let rig: Rig | null = null;
+	const carriedAt = (element: TimelineElement) => {
+		if (!("parent" in element)) return null;
+		rig ??= createRig({ tracks: pictureTracks(tracks), canvas: canvasSize, mediaAssets });
+		return rig.carriedBy(element)?.(currentTime) ?? null;
+	};
 
 	for (const track of orderedTracks) {
 		const elements = track.elements
@@ -288,22 +292,34 @@ export function getVisibleElementsWithBounds({
 				element.type === "video" || element.type === "image"
 					? mediaMap.get(element.mediaId)
 					: undefined;
+			if (!hasPlace(element)) continue;
+			const own = resolveTransformAtTime({
+				baseTransform: buildTransformFromParams({ params: element.params }),
+				animations: element.animations,
+				localTime,
+			});
+			const by = carriedAt(element);
+			const transform = by ? carry({ by, pose: own }) : own;
 			const bounds = getElementBounds({
 				element,
 				canvasSize,
 				mediaAsset,
 				localTime,
+				transform,
 			});
-			if (bounds) {
-				result.push({
-					trackId: track.id,
-					elementId: element.id,
-					element,
-					bounds,
-				});
+			const found = { trackId: track.id, elementId: element.id, element, carriedBy: by ?? undefined };
+			const space = bounds && resolveClipSpace({ params: element.params, animations: element.animations, localTime });
+			if (bounds && space) {
+				const { position } = transform;
+				const pivot = { x: canvasSize.width / 2 + position.x, y: canvasSize.height / 2 + position.y };
+				const stood = standUp({ bounds, space, pivot, camera });
+				if (stood) result.push({ ...found, ...stood });
+			} else if (bounds) {
+				result.push({ ...found, bounds });
 			}
 		}
 	}
 
-	return result;
+	// Nobody sees a controller, so a click goes to whatever is in the same place.
+	return result.some(({ element }) => isController(element)) ? result.toSorted((a, b) => Number(isController(b.element)) - Number(isController(a.element))) : result;
 }

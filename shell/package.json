@@ -1,0 +1,31 @@
+{
+	"name": "as-timeline-shell",
+	"productName": "AS TIMELINE",
+	"version": "1.0.0",
+	"description": "Desktop shell and AI agent bridge for AS: TIMELINE",
+	"author": "AS: TIMELINE contributors",
+	"private": true,
+	"type": "module",
+	"main": "src/main.mjs",
+	"scripts": {
+		"start": "electron .",
+		"icons": "node scripts/make-icons.mjs",
+		"build": "node scripts/build.mjs",
+		"test": "node --test test/unit.test.mjs test/connect.test.mjs test/export-files.test.mjs test/agent-host.test.mjs test/chat.test.mjs test/speech.test.mjs test/workflows.test.mjs",
+		"e2e": "node test/e2e.mjs",
+		"mcp": "node agent/mcp-server.mjs",
+		"e2e:keys": "node test/e2e-keys.mjs",
+		"e2e:filmstrip": "node test/e2e-filmstrip.mjs",
+		"e2e:grade": "node test/e2e-grade.mjs",
+		"lab": "node test/shader-lab.mjs"
+	},
+	"dependencies": {
+		"@modelcontextprotocol/server": "2.4.0"
+	},
+	"devDependencies": {
+		"@electron/packager": "20.3.1",
+		"electron": "45.6.1",
+		"electron-builder": "26.18.0",
+		"playwright-core": "1.65.2"
+	}
+}

@@ -163,6 +163,26 @@ export function getBoxLikeGeometry({
 	};
 }
 
+/** The same shape with its edge moved out by `by` pixels of the box. */
+export function growBox({
+	params,
+	by,
+	width,
+	height,
+}: {
+	params: RectangleMaskParams;
+	by: number;
+	width: number;
+	height: number;
+}): RectangleMaskParams | null {
+	const grown = {
+		...params,
+		width: Math.max(params.width, MIN_MASK_DIMENSION) + (2 * by) / width,
+		height: Math.max(params.height, MIN_MASK_DIMENSION) + (2 * by) / height,
+	};
+	return grown.width >= MIN_MASK_DIMENSION && grown.height >= MIN_MASK_DIMENSION ? grown : null;
+}
+
 export function buildBoxMaskInteraction({
 	sizeMode,
 	buildOverlayPath,

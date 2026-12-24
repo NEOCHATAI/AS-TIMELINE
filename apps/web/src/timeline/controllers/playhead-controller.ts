@@ -21,6 +21,7 @@ import {
 } from "@/timeline";
 import { BASE_TIMELINE_PIXELS_PER_SECOND } from "@/timeline/scale";
 import type { Bookmark, SceneTracks } from "@/timeline";
+import type { TimeRange } from "@/range/marks";
 
 // --- Session ---
 
@@ -30,11 +31,17 @@ interface ScrubSession {
 	didStartFromRuler: boolean;
 	/** True once the mouse has moved during a ruler drag. */
 	hasMoved: boolean;
+	/** Where the button went down, to tell a click from a drag. */
+	downX: number;
+	/** True once the mouse has travelled far enough to count as dragging. */
+	isDragging: boolean;
 	/** Most recent frame-snapped time set by scrub(). */
 	currentTime: MediaTime | null;
 }
 
 type Session = { kind: "idle" } | ScrubSession;
+
+const DRAG_THRESHOLD_PX = 3;
 
 // --- Config ---
 
@@ -43,6 +50,7 @@ export interface PlayheadConfig {
 	duration: MediaTime;
 	getActiveProjectFps: () => FrameRate | null;
 	isShiftHeld: () => boolean;
+	isSnappingEnabled: () => boolean;
 	getIsPlaying: () => boolean;
 	getRulerEl: () => HTMLDivElement | null;
 	getRulerScrollEl: () => HTMLDivElement | null;
@@ -50,6 +58,7 @@ export interface PlayheadConfig {
 	getPlayheadEl: () => HTMLDivElement | null;
 	getSceneTracks: () => SceneTracks;
 	getSceneBookmarks: () => Bookmark[];
+	getMarkedRange: () => TimeRange | null;
 	seek: (time: MediaTime) => void;
 	setScrubbing: (isScrubbing: boolean) => void;
 	setTimelineViewState: (viewState: {
@@ -112,8 +121,9 @@ export class PlayheadController {
 		return this.configRef.current;
 	}
 
-	get isActive(): boolean {
-		return this.session.kind !== "idle";
+	/** True while this controller's own drag is under way (not just a click). */
+	get isDragging(): boolean {
+		return this.session.kind === "scrubbing" && this.session.isDragging;
 	}
 
 	getLastMouseClientX(): number {
@@ -133,6 +143,8 @@ export class PlayheadController {
 			kind: "scrubbing",
 			didStartFromRuler: false,
 			hasMoved: false,
+			downX: event.clientX,
+			isDragging: false,
 			currentTime: null,
 		};
 		this.config.setScrubbing(true);
@@ -149,6 +161,8 @@ export class PlayheadController {
 			kind: "scrubbing",
 			didStartFromRuler: true,
 			hasMoved: false,
+			downX: event.clientX,
+			isDragging: false,
 			currentTime: null,
 		};
 		this.config.setScrubbing(true);
@@ -158,6 +172,16 @@ export class PlayheadController {
 	}
 
 	// --- Public non-session methods ---
+
+	/** Keeps the playhead under the mouse while a drag scrolls the timeline. */
+	handleScroll(time: MediaTime): void {
+		this.updatePlayheadLeft(time);
+		if (!this.isDragging) return;
+		this.scrubAt({
+			clientX: this.lastMouseClientX,
+			isElementSnappingEnabled: true,
+		});
+	}
 
 	/**
 	 * Imperatively updates the playhead DOM element's `left` style.
@@ -182,10 +206,18 @@ export class PlayheadController {
 	 */
 	handlePlaybackUpdate(time: MediaTime): void {
 		this.updatePlayheadLeft(time);
+		if (this.config.getIsPlaying()) this.revealPlayhead(time);
+	}
 
-		// Auto-scroll only during playback, not while scrubbing.
-		if (!this.config.getIsPlaying() || this.session.kind === "scrubbing")
-			return;
+	/** Follows a seek: arrow keys, cut jumps and Home/End can leave the view. */
+	handleSeek(time: MediaTime): void {
+		this.updatePlayheadLeft(time);
+		this.revealPlayhead(time);
+	}
+
+	private revealPlayhead(time: MediaTime): void {
+		// Scrubbing has its own edge scrolling.
+		if (this.session.kind === "scrubbing") return;
 
 		const rulerViewport = this.config.getRulerScrollEl();
 		const tracksViewport = this.config.getTracksScrollEl();
@@ -236,6 +268,16 @@ export class PlayheadController {
 		event: MouseEvent | ReactMouseEvent;
 		isElementSnappingEnabled: boolean;
 	}): void {
+		this.scrubAt({ clientX: event.clientX, isElementSnappingEnabled });
+	}
+
+	private scrubAt({
+		clientX,
+		isElementSnappingEnabled,
+	}: {
+		clientX: number;
+		isElementSnappingEnabled: boolean;
+	}): void {
 		const ruler = this.config.getRulerEl();
 		if (!ruler) return;
 
@@ -244,7 +286,7 @@ export class PlayheadController {
 
 		const { zoomLevel, duration } = this.config;
 		const rawTime = pixelToTime({
-			clientX: event.clientX,
+			clientX,
 			rulerEl: ruler,
 			zoomLevel,
 			duration,
@@ -252,7 +294,11 @@ export class PlayheadController {
 		const frameTime = snapSeekMediaTime({ time: rawTime, duration, fps });
 
 		const time = (() => {
-			if (!isElementSnappingEnabled || this.config.isShiftHeld())
+			if (
+				!isElementSnappingEnabled ||
+				!this.config.isSnappingEnabled() ||
+				this.config.isShiftHeld()
+			)
 				return frameTime;
 
 			const snapPoints = buildTimelineSnapPoints({
@@ -263,6 +309,12 @@ export class PlayheadController {
 						getBookmarkSnapPoints({
 							bookmarks: this.config.getSceneBookmarks(),
 						}),
+					() => {
+						const marked = this.config.getMarkedRange();
+						return marked
+							? getBookmarkSnapPoints({ bookmarks: [{ time: marked.start }, { time: marked.end }] })
+							: [];
+					},
 					() =>
 						getAnimationKeyframeSnapPointsForTimeline({
 							tracks: this.config.getSceneTracks(),
@@ -280,12 +332,15 @@ export class PlayheadController {
 		if (this.session.kind === "scrubbing") {
 			this.session.currentTime = time;
 		}
+		this.lastMouseClientX = clientX;
 		this.config.seek(time);
-		this.lastMouseClientX = event.clientX;
 	}
 
 	private handleMouseMove(event: MouseEvent): void {
 		if (this.session.kind !== "scrubbing") return;
+		if (Math.abs(event.clientX - this.session.downX) > DRAG_THRESHOLD_PX) {
+			this.session.isDragging = true;
+		}
 		this.scrub({ event, isElementSnappingEnabled: true });
 		if (this.session.didStartFromRuler) {
 			this.session.hasMoved = true;

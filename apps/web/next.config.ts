@@ -1,54 +1,23 @@
 import type { NextConfig } from "next";
-import { withBotId } from "botid/next/config";
-import { withContentCollections } from "@content-collections/next";
 
+// AS: TIMELINE ships as a fully static bundle loaded from disk by the desktop
+// shell. There is no Next.js server at runtime.
 const nextConfig: NextConfig = {
-	compiler: {
-		removeConsole: process.env.NODE_ENV === "production",
-	},
+	output: "export",
+	trailingSlash: true,
 	reactStrictMode: true,
-	productionBrowserSourceMaps: true,
-	output: "standalone",
-	images: {
-		remotePatterns: [
-			{
-				protocol: "https",
-				hostname: "plus.unsplash.com",
-			},
-			{
-				protocol: "https",
-				hostname: "images.unsplash.com",
-			},
-			{
-				protocol: "https",
-				hostname: "images.marblecms.com",
-			},
-			{
-				protocol: "https",
-				hostname: "lh3.googleusercontent.com",
-			},
-			{
-				protocol: "https",
-				hostname: "avatars.githubusercontent.com",
-			},
-			{
-				protocol: "https",
-				hostname: "api.iconify.design",
-			},
-			{
-				protocol: "https",
-				hostname: "api.simplesvg.com",
-			},
-			{
-				protocol: "https",
-				hostname: "api.unisvg.com",
-			},
-			{
-				protocol: "https",
-				hostname: "cdn.brandfetch.io",
-			},
-		],
+	productionBrowserSourceMaps: false,
+	compiler: {
+		removeConsole:
+			process.env.NODE_ENV === "production"
+				? { exclude: ["error", "warn"] }
+				: false,
 	},
+	images: { unoptimized: true },
+	// "1" adds the hook of the sound tests. Written in, so other builds drop it.
+	env: { AS_TIMELINE_TEST: process.env.AS_TIMELINE_TEST ?? "" },
+	// Set by a script that has just run `tsc` itself; checking twice takes minutes.
+	typescript: { ignoreBuildErrors: process.env.AS_TIMELINE_TYPES_CHECKED === "1" },
 };
 
-export default withContentCollections(withBotId(nextConfig));
+export default nextConfig;

@@ -1,8 +1,12 @@
+import type { ClipCutout } from "@/cutout/types";
 import type { ElementAnimations } from "@/animation/types";
 import type { Effect } from "@/effects/types";
 import type { Mask } from "@/masks/types";
 import type { ParamValues } from "@/params";
 import type { MediaTime } from "@/wasm";
+import type { ElementTransition } from "@/transitions/types";
+import type { SpeedPoint } from "@/retime/curve";
+import type { Stabilization } from "@/tracking/stabilization-data";
 
 export type ElementRef = {
 	trackId: string;
@@ -20,7 +24,11 @@ export interface TScene {
 	id: string;
 	name: string;
 	isMain: boolean;
+	/** Made from clips, to be a clip itself. Missing for the scenes people add by hand. */
+	kind?: "compound" | "multicam";
 	tracks: SceneTracks;
+	/** Set in projects with a copy in another shape. Missing: the canvas of the project. */
+	canvasSize?: { width: number; height: number };
 	bookmarks: Bookmark[];
 	createdAt: Date;
 	updatedAt: Date;
@@ -31,13 +39,26 @@ export type TrackType = "video" | "text" | "audio" | "graphic" | "effect";
 interface BaseTrack {
 	id: string;
 	name: string;
+	/** Its clips can't be selected or changed. See `editing/locks.ts`. */
+	locked?: boolean;
 }
 
-export interface VideoTrack extends BaseTrack {
+interface TrackAudioSettings {
+	/** Mixer fader in dB; 0 when missing. */
+	volumeDb?: number;
+	/** -100 (left) to 100 (right); 0 when missing. */
+	pan?: number;
+	/** While any track is soloed, only soloed tracks are heard. */
+	solo?: boolean;
+}
+
+export interface VideoTrack extends BaseTrack, TrackAudioSettings {
 	type: "video";
 	elements: (VideoElement | ImageElement)[];
 	muted: boolean;
 	hidden: boolean;
+	/** The scene's master fader in dB. Only used on the main track. */
+	masterVolumeDb?: number;
 }
 
 export interface TextTrack extends BaseTrack {
@@ -46,7 +67,7 @@ export interface TextTrack extends BaseTrack {
 	hidden: boolean;
 }
 
-export interface AudioTrack extends BaseTrack {
+export interface AudioTrack extends BaseTrack, TrackAudioSettings {
 	type: "audio";
 	elements: AudioElement[];
 	muted: boolean;
@@ -79,9 +100,35 @@ export interface SceneTracks {
 	audio: AudioTrack[];
 }
 
+/** How frames between the filmed ones are made when a clip plays slower. */
+export type SlowMotion = "off" | "blend" | "flow";
+
 export interface RetimeConfig {
+	/** The clip's speed; its average when there is a curve. */
 	rate: number;
 	maintainPitch?: boolean;
+	/** Speed that changes along the clip. */
+	curve?: SpeedPoint[];
+	/**
+	 * Plays backwards. Trims and curves then count from the end of the footage, as
+	 * if the file itself were reversed; only reading the file turns it around.
+	 */
+	reverse?: boolean;
+	smooth?: SlowMotion;
+}
+
+/** Takes the shake out of a clip. */
+export interface ClipStabilizer {
+	/** "smooth" keeps the camera's movement, "lock" holds the picture still. */
+	mode: "smooth" | "lock";
+	/** 0 to 100. */
+	smoothness: number;
+	/** The most the picture may be enlarged to hide the moving edges, in percent. */
+	maxZoom: number;
+	/** The stretch of the file that was looked at, in seconds. */
+	from: number;
+	to: number;
+	solved: Stabilization;
 }
 
 interface BaseAudioElement extends BaseTimelineElement {
@@ -112,6 +159,13 @@ interface BaseTimelineElement {
 	sourceDuration?: MediaTime;
 	animations?: ElementAnimations;
 	params: ParamValues;
+	/** How a visual clip arrives and leaves. Audio clips ignore these. */
+	transitionIn?: ElementTransition;
+	transitionOut?: ElementTransition;
+	/** Clips with the same one are selected and moved together. See `editing/links.ts`. */
+	linkId?: string;
+	/** One of COLOR_LABELS in diting/labels.ts, or none. */
+	colorLabel?: string;
 }
 
 export interface VideoElement extends BaseTimelineElement {
@@ -120,6 +174,11 @@ export interface VideoElement extends BaseTimelineElement {
 	isSourceAudioEnabled?: boolean;
 	hidden?: boolean;
 	retime?: RetimeConfig;
+	stabilizer?: ClipStabilizer;
+	/** Shows only the subject, without its background. */
+	cutout?: ClipCutout;
+	/** The track that is seen, for a clip of a multicam timeline. */
+	angle?: string;
 	effects?: Effect[];
 	masks?: Mask[];
 }
@@ -246,6 +305,8 @@ export type ElementDragView =
 			readonly anchorElementId: string;
 			readonly trackId: string;
 			readonly memberTimeOffsets: ReadonlyMap<string, MediaTime>;
+			/** Those that only move in time, like the sound of a video that goes to another track. */
+			readonly onOwnTrackIds?: ReadonlySet<string>;
 			readonly startMouseX: number;
 			readonly startMouseY: number;
 			readonly startElementTime: MediaTime;

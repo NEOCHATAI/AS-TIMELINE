@@ -1,0 +1,40 @@
+TITLE: Tom & Jerry <cut 2>
+FCM: DROP FRAME
+
+001  BEACHDAY V     C        00:00:00;24 00:00:04;04 01:00:00;00 01:00:03;10
+* FROM CLIP NAME: beach day 01.mp4
+* SOURCE FILE: D:/Footage/Mia's trip/beach day 01.mp4
+* LOC: 01:00:00;00 GREEN   Start
+* AS TIMELINE: RATE 30000/1001, START 01:00:00;00, SIZE 1920x1080
+
+002  BEACHDAY V     C        00:00:04;04 00:00:04;04 01:00:03;10 01:00:03;10
+002  HAFEN250 V     D    020 00:00:02;00 00:00:07;10 01:00:03;10 01:00:06;00
+* EFFECT NAME: CROSS DISSOLVE
+* FROM CLIP NAME: beach day 01.mp4
+* TO CLIP NAME: häfen #2 50%.mov
+* SOURCE FILE: D:/Footage/häfen #2 50%.mov
+M2   HAFEN250       060.0                00:00:02;00
+* LOC: 01:00:03;20 RED     Harbour - Check the grade
+
+003  BEACHDAY V     C        00:00:05;00 00:00:06;20 01:00:06;20 01:00:08;10
+* FROM CLIP NAME: beach day 01.mp4
+* SOURCE FILE: D:/Footage/Mia's trip/beach day 01.mp4
+
+004  HAFEN250 V     C        00:00:00;10 00:00:02;10 01:00:08;10 01:00:12;10
+* FROM CLIP NAME: häfen #2 50%.mov
+* SOURCE FILE: D:/Footage/häfen #2 50%.mov
+M2   HAFEN250       015.0                00:00:00;10
+
+005  BEACHDAY AA    C        00:00:00;24 00:00:04;04 01:00:00;00 01:00:03;10
+* FROM CLIP NAME: beach day 01.mp4
+* SOURCE FILE: D:/Footage/Mia's trip/beach day 01.mp4
+
+006  HAFEN250 AA    C        00:00:02;00 00:00:07;10 01:00:03;10 01:00:06;00
+* FROM CLIP NAME: häfen #2 50%.mov
+* SOURCE FILE: D:/Footage/häfen #2 50%.mov
+M2   HAFEN250       060.0                00:00:02;00
+
+007  SONG     NONE  C        00:00:03;00 00:00:13;00 01:00:00;15 01:00:10;15
+* FROM CLIP NAME: song.wav
+* SOURCE FILE: /Users/mia/Music/song.wav
+AUD  3    4

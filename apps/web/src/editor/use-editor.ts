@@ -18,6 +18,46 @@ function isShallowEqual({
 
 const subscribeNone = () => () => {};
 
+const listeners = new Set<() => void>();
+let stopListening: (() => void) | null = null;
+
+/**
+ * All components share one subscription to the editor. Hundreds of clips and
+ * controls each holding ten of their own made every mount and change slower.
+ */
+function subscribeToEditor(onChange: () => void): () => void {
+	listeners.add(onChange);
+	stopListening ??= listenToManagers();
+	return () => {
+		listeners.delete(onChange);
+		if (listeners.size > 0) return;
+		stopListening?.();
+		stopListening = null;
+	};
+}
+
+function listenToManagers(): () => void {
+	const editor = EditorCore.getInstance();
+	const tellAll = () => {
+		for (const listener of listeners) listener();
+	};
+	const unsubscribers = [
+		editor.playback,
+		editor.timeline,
+		editor.scenes,
+		editor.project,
+		editor.media,
+		editor.renderer,
+		editor.selection,
+		editor.clipboard,
+		editor.diagnostics,
+		editor.command,
+	].map((manager) => manager.subscribe(tellAll));
+	return () => {
+		for (const unsubscribe of unsubscribers) unsubscribe();
+	};
+}
+
 export function useEditor(): EditorCore;
 export function useEditor<T>(selector: (editor: EditorCore) => T): T;
 export function useEditor<T>(
@@ -25,28 +65,6 @@ export function useEditor<T>(
 ): EditorCore | T {
 	const editor = useMemo(() => EditorCore.getInstance(), []);
 	const snapshotCacheRef = useRef<T | typeof SNAPSHOT_UNSET>(SNAPSHOT_UNSET);
-
-	const subscribeAll = useCallback(
-		(onChange: () => void) => {
-			const unsubscribers = [
-				editor.playback.subscribe(onChange),
-				editor.timeline.subscribe(onChange),
-				editor.scenes.subscribe(onChange),
-				editor.project.subscribe(onChange),
-				editor.media.subscribe(onChange),
-				editor.renderer.subscribe(onChange),
-				editor.selection.subscribe(onChange),
-				editor.clipboard.subscribe(onChange),
-				editor.diagnostics.subscribe(onChange),
-			];
-			return () => {
-				unsubscribers.forEach((unsubscribe) => {
-					unsubscribe();
-				});
-			};
-		},
-		[editor],
-	);
 
 	const getSnapshot = useCallback((): EditorCore | T => {
 		if (!selector) {
@@ -69,7 +87,7 @@ export function useEditor<T>(
 	}, [editor, selector]);
 
 	return useSyncExternalStore(
-		selector ? subscribeAll : subscribeNone,
+		selector ? subscribeToEditor : subscribeNone,
 		getSnapshot,
 		getSnapshot,
 	);

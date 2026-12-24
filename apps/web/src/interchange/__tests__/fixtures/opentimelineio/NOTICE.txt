@@ -1,0 +1,16 @@
+Sample timelines from OpenTimelineIO and its adapter plugins
+(https://github.com/AcademySoftwareFoundation/OpenTimelineIO and
+https://github.com/OpenTimelineIO), used here only as test data.
+
+OpenTimelineIO
+Copyright Contributors to the OpenTimelineIO project.
+All rights reserved.
+
+This product includes software developed at:
+
+Pixar (http://www.pixar.com/).
+
+Licensed under the Apache License, Version 2.0 (see LICENSE.txt).
+
+resolve_effects_trimmed.otio was changed: it is effects.otio with most tracks
+and clips removed and the folders in its file paths replaced.

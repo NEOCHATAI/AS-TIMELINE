@@ -21,7 +21,7 @@ import {
 	RotateClockwiseIcon,
 	TextFontIcon,
 } from "@hugeicons/core-free-icons";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ColorPicker } from "@/components/ui/color-picker";
 import { FontPicker } from "@/components/ui/font-picker";
@@ -40,11 +40,6 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import {
-	Tooltip,
-	TooltipContent,
-	TooltipTrigger,
-} from "@/components/ui/tooltip";
 import {
 	clamp,
 	formatNumberForDisplay,
@@ -67,6 +62,10 @@ import {
 	OcTextWidthIcon,
 } from "@/components/icons";
 import { cn } from "@/utils/ui";
+import { activeMaskOf, useActiveMask } from "../active-mask";
+import { filmedMoment, maskAt } from "../follow-path";
+import { cutsClip } from "../resolve";
+import { MaskFollowing, MaskPurpose } from "./mask-options";
 
 type MasksTabProps = {
 	element: MaskableElement;
@@ -75,8 +74,13 @@ type MasksTabProps = {
 
 type MaskItemProps = {
 	trackId: string;
-	elementId: string;
+	element: MaskableElement;
 	mask: Mask;
+	/** There are masks before it that do the same. */
+	joins: boolean;
+	/** Set when there are several: whether the handles in the preview are its own. */
+	isActive?: boolean;
+	onChoose: () => void;
 	previewParam: (key: string) => (value: number | string | boolean) => void;
 	onCommit: () => void;
 };
@@ -145,7 +149,17 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 	);
 	const masks = element.masks ?? [];
 	const renderMasks = renderElement.masks ?? masks;
-	const hasMask = masks.length > 0;
+	const moment = masks.some(({ path }) => path)
+		? filmedMoment({ element, mediaAssets, time: currentTime })
+		: null;
+	const chosen = useActiveMask((state) => state.chosen);
+	const points = useEditor((e) => e.selection.getSelectedMaskPointSelection());
+	const active = activeMaskOf({ clipId: element.id, masks, chosen, points });
+	const previewed = useRef<Mask | null>(null);
+	const chooseMask = (maskId: string) => {
+		if (points && points.maskId !== maskId) editor.selection.clearMaskPointSelection();
+		useActiveMask.getState().choose({ clipId: element.id, maskId });
+	};
 	const { onPointerLeave, onOpenChange, markCommitted } = useMenuPreview();
 	const [isDropdownOpen, setIsDropdownOpen] = useState(false);
 	const elementBounds = useMemo(() => {
@@ -176,29 +190,28 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 	]);
 
 	const handleDropdownOpenChange = (open: boolean) => {
-		if (hasMask && open) return;
 		setIsDropdownOpen(open);
 		onOpenChange(open);
 	};
 
+	const buildMask = (maskType: MaskType) =>
+		buildDefaultMaskInstance({
+			maskType,
+			elementSize: elementBounds
+				? { width: elementBounds.width, height: elementBounds.height }
+				: undefined,
+		});
+
 	const previewMask = ({ maskType }: { maskType: MaskType }) => {
+		const mask = buildMask(maskType);
+		previewed.current = mask;
 		editor.timeline.previewElements({
 			updates: [
 				{
 					trackId,
 					elementId: element.id,
 					updates: {
-						masks: [
-							buildDefaultMaskInstance({
-								maskType,
-								elementSize: elementBounds
-									? {
-											width: elementBounds.width,
-											height: elementBounds.height,
-										}
-									: undefined,
-							}),
-						],
+						masks: [...masks, mask],
 					} as Partial<MaskableElement>,
 				},
 			],
@@ -206,30 +219,25 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 	};
 
 	const commitMask = ({ maskType }: { maskType: MaskType }) => {
-		if (editor.timeline.isPreviewActive()) {
+		const shown = previewed.current;
+		if (editor.timeline.isPreviewActive() && shown?.type === maskType) {
 			editor.timeline.commitPreview();
+			chooseMask(shown.id);
 		} else {
+			const mask = buildMask(maskType);
+			editor.timeline.discardPreview();
 			editor.timeline.updateElements({
 				updates: [
 					{
 						trackId,
 						elementId: element.id,
 						patch: {
-							masks: [
-								buildDefaultMaskInstance({
-									maskType,
-									elementSize: elementBounds
-										? {
-												width: elementBounds.width,
-												height: elementBounds.height,
-											}
-										: undefined,
-								}),
-							],
+							masks: [...masks, mask],
 						} as Partial<MaskableElement>,
 					},
 				],
 			});
+			chooseMask(mask.id);
 		}
 		markCommitted();
 		setIsDropdownOpen(false);
@@ -245,7 +253,11 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 			const updatedMasks = renderMasks.map((existingMask, maskIndex) =>
 				maskIndex !== index
 					? existingMask
-					: withPreviewedMaskParam({ mask: existingMask, key, value }),
+					: withPreviewedMaskParam({
+							mask: maskAt({ mask: existingMask, moment }),
+							key,
+							value,
+						}),
 			);
 
 			previewUpdates({ masks: updatedMasks });
@@ -256,35 +268,14 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 			<div className="border-b px-3.5 h-11 shrink-0 flex items-center justify-between gap-2">
 				<SectionTitle>Masks</SectionTitle>
 				<DropdownMenu
-					open={hasMask ? false : isDropdownOpen}
+					open={isDropdownOpen}
 					onOpenChange={handleDropdownOpenChange}
 				>
-					{hasMask ? (
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<span className="inline-flex">
-									<Button
-										variant="ghost"
-										size="icon"
-										disabled
-										aria-label="Add mask"
-									>
-										<HugeiconsIcon icon={PlusSignIcon} className="size-3.5!" />
-									</Button>
-								</span>
-							</TooltipTrigger>
-							<TooltipContent className="max-w-56 text-balance">
-								Only one mask is supported right now. If you need more,
-								duplicate the clip and apply a different mask to each copy.
-							</TooltipContent>
-						</Tooltip>
-					) : (
-						<DropdownMenuTrigger asChild>
-							<Button variant="ghost" size="icon" aria-label="Add mask">
-								<HugeiconsIcon icon={PlusSignIcon} className="size-3.5!" />
-							</Button>
-						</DropdownMenuTrigger>
-					)}
+					<DropdownMenuTrigger asChild>
+						<Button variant="ghost" size="icon" aria-label="Add mask">
+							<HugeiconsIcon icon={PlusSignIcon} className="size-3.5!" />
+						</Button>
+					</DropdownMenuTrigger>
 					<DropdownMenuContent className="w-40" onPointerLeave={onPointerLeave}>
 						{maskDefs.map((definition) => (
 							<DropdownMenuItem
@@ -309,8 +300,13 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 					<MaskItem
 						key={mask.id}
 						trackId={trackId}
-						elementId={element.id}
-						mask={renderMasks[index] ?? mask}
+						element={element}
+						mask={maskAt({ mask: renderMasks[index] ?? mask, moment })}
+						joins={masks
+							.slice(0, index)
+							.some((before) => cutsClip(before) === cutsClip(mask))}
+						isActive={masks.length > 1 ? mask.id === active?.id : undefined}
+						onChoose={() => chooseMask(mask.id)}
 						previewParam={(paramKey) =>
 							previewMaskParam({ index, key: paramKey })
 						}
@@ -324,68 +320,90 @@ export function MasksTab({ element, trackId }: MasksTabProps) {
 
 function MaskItem({
 	trackId,
-	elementId,
+	element,
 	mask,
+	joins,
+	isActive,
+	onChoose,
 	previewParam,
 	onCommit,
 }: MaskItemProps) {
 	const editor = useEditor();
 	const definition = getMaskDefinition(mask.type);
+	const elementId = element.id;
 
 	return (
-		<Section sectionKey={`mask-item:${mask.id}`} showTopBorder={false}>
-			<SectionHeader
-				trailing={
-					<div className="flex items-center gap-1">
-						<Button
-							variant="ghost"
-							size="icon"
-							aria-label={`Toggle ${definition.name} mask inversion`}
-							onClick={() =>
-								editor.timeline.toggleMaskInverted({
-									trackId,
-									elementId,
-									maskId: mask.id,
-								})
-							}
-						>
-							<OcMirrorIcon
-								className={cn(mask.params.inverted && "-scale-x-100")}
-							/>
-						</Button>
-						<Button
-							variant="ghost"
-							size="icon"
-							aria-label={`Remove ${definition.name} mask`}
-							onClick={() =>
-								editor.timeline.removeMask({
-									trackId,
-									elementId,
-									maskId: mask.id,
-								})
-							}
-						>
-							<HugeiconsIcon icon={Delete02Icon} />
-						</Button>
+		<div
+			className={cn(
+				"border-l-2 border-transparent",
+				isActive && "border-primary",
+			)}
+			onPointerDownCapture={onChoose}
+			onFocusCapture={onChoose}
+		>
+			<Section sectionKey={`mask-item:${mask.id}`} showTopBorder={false}>
+				<SectionHeader
+					trailing={
+						<div className="flex items-center gap-1">
+							<Button
+								variant="ghost"
+								size="icon"
+								aria-label={`Toggle ${definition.name} mask inversion`}
+								onClick={() =>
+									editor.timeline.toggleMaskInverted({
+										trackId,
+										elementId,
+										maskId: mask.id,
+									})
+								}
+							>
+								<OcMirrorIcon
+									className={cn(mask.params.inverted && "-scale-x-100")}
+								/>
+							</Button>
+							<Button
+								variant="ghost"
+								size="icon"
+								aria-label={`Remove ${definition.name} mask`}
+								onClick={() =>
+									editor.timeline.removeMask({
+										trackId,
+										elementId,
+										maskId: mask.id,
+									})
+								}
+							>
+								<HugeiconsIcon icon={Delete02Icon} />
+							</Button>
+						</div>
+					}
+				>
+					<div className="flex items-center gap-2">
+						<HugeiconsIcon {...definition.icon} size={14} />
+						<SectionTitle className="capitalize font-normal">
+							{definition.name}
+						</SectionTitle>
+						{isActive && (
+							<span className="text-muted-foreground text-xs">
+								Shown in the preview
+							</span>
+						)}
 					</div>
-				}
-			>
-				<div className="flex items-center gap-2">
-					<HugeiconsIcon {...definition.icon} size={14} />
-					<SectionTitle className="capitalize font-normal">
-						{definition.name}
-					</SectionTitle>
-				</div>
-			</SectionHeader>
-			<SectionContent>
-				<MaskParamsFields
-					mask={mask}
-					definition={definition}
-					previewParam={previewParam}
-					onCommit={onCommit}
-				/>
-			</SectionContent>
-		</Section>
+				</SectionHeader>
+				<SectionContent>
+					<SectionFields>
+						<MaskPurpose element={element} mask={mask} joins={joins} />
+						<MaskParamsFields
+							mask={mask}
+							definition={definition}
+							previewParam={previewParam}
+							onCommit={onCommit}
+						/>
+						<MaskFollowing element={element} mask={mask} />
+					</SectionFields>
+				</SectionContent>
+			</Section>
+		</div>
 	);
 }
 
@@ -417,7 +435,7 @@ function MaskParamsFields({
 	);
 
 	return (
-		<SectionFields>
+		<>
 			{isTextMask(mask) ? (
 				<TextMaskFields
 					mask={mask}
@@ -592,53 +610,75 @@ function MaskParamsFields({
 				/>
 			</SectionField>
 
-			<SectionField label="Stroke">
-				<div className="flex flex-col gap-2">
-					<div className="flex items-center gap-2">
-						<MaskNumberField
-							className="flex-1"
-							icon="W"
-							param={strokeWidthParam}
-							value={getMaskNumber({
-								params: mask.params,
-								key: "strokeWidth",
-							})}
-							onPreview={previewNumberParam("strokeWidth")}
-							onCommit={onCommit}
-						/>
-						<ColorPicker
-							className=""
-							value={mask.params.strokeColor.replace(/^#/, "").toUpperCase()}
-							onChange={(color) => previewStrokeColor(`#${color}`)}
-							onChangeEnd={(color) => {
-								previewStrokeColor(`#${color}`);
-								onCommit();
-							}}
-						/>
-					</div>
-					{strokeAlignParam ? (
-						<Select
-							value={mask.params.strokeAlign}
-							onValueChange={(value) => {
-								previewParam("strokeAlign")(value);
-								onCommit();
-							}}
-						>
-							<SelectTrigger className="w-full">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								{strokeAlignParam.options.map((option) => (
-									<SelectItem key={option.value} value={option.value}>
-										{option.label}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
-					) : null}
-				</div>
+			<SectionField label="Expand">
+				<MaskNumberField
+					icon={<HugeiconsIcon icon={ArrowExpandIcon} />}
+					param={getNumberParamDefinition({ definition, key: "expansion" })}
+					value={mask.params.expansion ?? 0}
+					onPreview={previewNumberParam("expansion")}
+					onCommit={onCommit}
+				/>
 			</SectionField>
-		</SectionFields>
+
+			<SectionField label="Opacity">
+				<MaskNumberField
+					icon="%"
+					param={getNumberParamDefinition({ definition, key: "opacity" })}
+					value={mask.params.opacity ?? 1}
+					onPreview={previewNumberParam("opacity")}
+					onCommit={onCommit}
+				/>
+			</SectionField>
+
+			{cutsClip(mask) && (
+				<SectionField label="Stroke">
+					<div className="flex flex-col gap-2">
+						<div className="flex items-center gap-2">
+							<MaskNumberField
+								className="flex-1"
+								icon="W"
+								param={strokeWidthParam}
+								value={getMaskNumber({
+									params: mask.params,
+									key: "strokeWidth",
+								})}
+								onPreview={previewNumberParam("strokeWidth")}
+								onCommit={onCommit}
+							/>
+							<ColorPicker
+								className=""
+								value={mask.params.strokeColor.replace(/^#/, "").toUpperCase()}
+								onChange={(color) => previewStrokeColor(`#${color}`)}
+								onChangeEnd={(color) => {
+									previewStrokeColor(`#${color}`);
+									onCommit();
+								}}
+							/>
+						</div>
+						{strokeAlignParam ? (
+							<Select
+								value={mask.params.strokeAlign}
+								onValueChange={(value) => {
+									previewParam("strokeAlign")(value);
+									onCommit();
+								}}
+							>
+								<SelectTrigger className="w-full">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									{strokeAlignParam.options.map((option) => (
+										<SelectItem key={option.value} value={option.value}>
+											{option.label}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						) : null}
+					</div>
+				</SectionField>
+			)}
+		</>
 	);
 }
 

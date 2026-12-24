@@ -3,7 +3,7 @@
 import { Button } from "./ui/button";
 import { useTheme } from "next-themes";
 import { cn } from "@/utils/ui";
-import { Sun03Icon } from "@hugeicons/core-free-icons";
+import { Moon02Icon, Sun03Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 
 interface ThemeToggleProps {
@@ -17,23 +17,25 @@ export function ThemeToggle({
 	iconClassName,
 	onToggle,
 }: ThemeToggleProps) {
-	const { theme, setTheme } = useTheme();
+	const { resolvedTheme, setTheme } = useTheme();
+	const next = resolvedTheme === "dark" ? "light" : "dark";
 
 	return (
 		<Button
 			size="icon"
 			variant="ghost"
 			className={cn("size-8", className)}
+			title={`Switch to ${next} mode`}
 			onClick={(e) => {
-				setTheme(theme === "dark" ? "light" : "dark");
+				setTheme(next);
 				onToggle?.(e);
 			}}
 		>
 			<HugeiconsIcon
-				icon={Sun03Icon}
+				icon={resolvedTheme === "dark" ? Sun03Icon : Moon02Icon}
 				className={cn("!size-[1.1rem]", iconClassName)}
 			/>
-			<span className="sr-only">{theme === "dark" ? "Light" : "Dark"}</span>
+			<span className="sr-only">Switch to {next} mode</span>
 		</Button>
 	);
 }

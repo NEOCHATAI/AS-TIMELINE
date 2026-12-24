@@ -14,6 +14,7 @@ export {
 	retimeElementKeyframe,
 	setBindingComponentChannel,
 	setChannel,
+	setPathExpression,
 	splitAnimationsAtTime,
 	updateScalarKeyframeCurve,
 	upsertPathKeyframe,
@@ -22,13 +23,21 @@ export {
 export {
 	getElementLocalTime,
 	resolveAnimationPathValueAtTime,
+	resolveValueBeforeExpression,
 } from "./resolve";
+
+export {
+	getPathExpression,
+	hasExpression,
+	withChannelKeys,
+} from "./expression-channel";
 
 export {
 	getElementKeyframes,
 	getKeyframeById,
 	getKeyframeAtTime,
 	hasKeyframesForPath,
+	isPathAnimated,
 } from "./keyframe-query";
 
 export {

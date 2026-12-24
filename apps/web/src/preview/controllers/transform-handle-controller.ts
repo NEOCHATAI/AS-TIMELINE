@@ -1,4 +1,5 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { carry } from "@/compositing/pose";
 import type { MediaAsset } from "@/media/types";
 import {
 	getVisibleElementsWithBounds,
@@ -19,6 +20,7 @@ import {
 import { isVisualElement } from "@/timeline/element-utils";
 import {
 	getElementLocalTime,
+	getPathExpression,
 	hasKeyframesForPath,
 	setChannel,
 } from "@/animation";
@@ -48,6 +50,8 @@ interface CornerScaleSession extends CapturedPointerState {
 	readonly trackId: string;
 	readonly elementId: string;
 	readonly initialTransform: Transform;
+	/** Where that is on the canvas. Differs for a clip that moves with another one. */
+	readonly shownTransform: Transform;
 	readonly initialParams: ParamValues;
 	readonly initialDistance: number;
 	readonly initialBoundsCx: number;
@@ -64,6 +68,8 @@ interface EdgeScaleSession extends CapturedPointerState {
 	readonly trackId: string;
 	readonly elementId: string;
 	readonly initialTransform: Transform;
+	/** Where that is on the canvas. Differs for a clip that moves with another one. */
+	readonly shownTransform: Transform;
 	readonly initialParams: ParamValues;
 	readonly initialBoundsCx: number;
 	readonly initialBoundsCy: number;
@@ -79,7 +85,10 @@ interface RotationSession extends CapturedPointerState {
 	readonly trackId: string;
 	readonly elementId: string;
 	readonly initialTransform: Transform;
+	/** Where that is on the canvas. Differs for a clip that moves with another one. */
+	readonly shownTransform: Transform;
 	readonly initialParams: ParamValues;
+	readonly animations: ElementAnimations | undefined;
 	readonly initialAngle: number;
 	readonly initialBoundsCx: number;
 	readonly initialBoundsCy: number;
@@ -99,6 +108,7 @@ interface VisualSelectionContext {
 	readonly element: VisualElement;
 	readonly bounds: ElementBounds;
 	readonly resolvedTransform: Transform;
+	readonly shownTransform: Transform;
 }
 
 export interface PreviewViewportAdapter {
@@ -298,10 +308,19 @@ export class TransformHandleController {
 		return this.depsRef.current;
 	}
 
-	get selectedWithBounds(): ElementWithBounds | null {
+	/**
+	 * What to put the frame around. A component hands in the scene it is drawing:
+	 * the one kept here is only renewed after that, so the frame would trail behind.
+	 */
+	selectionIn(scene: TransformHandleDeps["scene"]): ElementWithBounds | null {
 		return buildSelectedWithBounds({
-			selectedElements: this.deps.scene.getSelectedElements(),
-			elementsWithBounds: this.getVisibleElementsWithBounds(),
+			selectedElements: scene.getSelectedElements(),
+			elementsWithBounds: getVisibleElementsWithBounds({
+				tracks: scene.getTracks(),
+				currentTime: scene.getCurrentTime(),
+				canvasSize: scene.getCanvasSize(),
+				mediaAssets: scene.getMediaAssets(),
+			}),
 		});
 	}
 
@@ -373,6 +392,7 @@ export class TransformHandleController {
 			trackId: context.trackId,
 			elementId: context.elementId,
 			initialTransform: context.resolvedTransform,
+			shownTransform: context.shownTransform,
 			initialParams: context.element.params,
 			initialDistance: getCornerDistance({
 				bounds: context.bounds,
@@ -415,7 +435,9 @@ export class TransformHandleController {
 			trackId: context.trackId,
 			elementId: context.elementId,
 			initialTransform: context.resolvedTransform,
+			shownTransform: context.shownTransform,
 			initialParams: context.element.params,
+			animations: context.element.animations,
 			initialAngle,
 			initialBoundsCx: context.bounds.cx,
 			initialBoundsCy: context.bounds.cy,
@@ -453,6 +475,7 @@ export class TransformHandleController {
 			trackId: context.trackId,
 			elementId: context.elementId,
 			initialTransform: context.resolvedTransform,
+			shownTransform: context.shownTransform,
 			initialParams: context.element.params,
 			initialBoundsCx: context.bounds.cx,
 			initialBoundsCy: context.bounds.cy,
@@ -542,17 +565,8 @@ export class TransformHandleController {
 		pointerState.captureTarget.releasePointerCapture(pointerState.pointerId);
 	}
 
-	private getVisibleElementsWithBounds(): ElementWithBounds[] {
-		return getVisibleElementsWithBounds({
-			tracks: this.deps.scene.getTracks(),
-			currentTime: this.deps.scene.getCurrentTime(),
-			canvasSize: this.deps.scene.getCanvasSize(),
-			mediaAssets: this.deps.scene.getMediaAssets(),
-		});
-	}
-
 	private getSelectedVisualContext(): VisualSelectionContext | null {
-		const selectedWithBounds = this.selectedWithBounds;
+		const selectedWithBounds = this.selectionIn(this.deps.scene);
 		if (!selectedWithBounds) return null;
 		if (!isVisualElement(selectedWithBounds.element)) return null;
 
@@ -562,18 +576,22 @@ export class TransformHandleController {
 			elementDuration: selectedWithBounds.element.duration,
 		});
 
+		const { carriedBy } = selectedWithBounds;
+		const resolvedTransform = resolveTransformAtTime({
+			baseTransform: buildTransformFromParams({
+				params: selectedWithBounds.element.params,
+			}),
+			animations: selectedWithBounds.element.animations,
+			localTime,
+		});
+
 		return {
 			trackId: selectedWithBounds.trackId,
 			elementId: selectedWithBounds.elementId,
 			element: selectedWithBounds.element,
 			bounds: selectedWithBounds.bounds,
-			resolvedTransform: resolveTransformAtTime({
-				baseTransform: buildTransformFromParams({
-					params: selectedWithBounds.element.params,
-				}),
-				animations: selectedWithBounds.element.animations,
-				localTime,
-			}),
+			resolvedTransform,
+			shownTransform: carriedBy ? carry({ by: carriedBy, pose: resolvedTransform }) : resolvedTransform,
 		};
 	}
 
@@ -602,10 +620,10 @@ export class TransformHandleController {
 			? { snappedScale: scaleFactor, activeLines: [] as SnapLine[] }
 			: snapScale({
 					proposedScale: scaleFactor,
-					position: session.initialTransform.position,
+					position: session.shownTransform.position,
 					baseWidth: effectiveWidth,
 					baseHeight: effectiveHeight,
-					rotation: session.initialTransform.rotate,
+					rotation: session.shownTransform.rotate,
 					canvasSize: this.deps.scene.getCanvasSize(),
 					snapThreshold,
 				});
@@ -617,9 +635,11 @@ export class TransformHandleController {
 				trackId: session.trackId,
 				elementId: session.elementId,
 				updates: {
-					params: buildParamsWithTransform({
+					params: withChanges({
 						params: session.initialParams,
-						transform: {
+						animations: session.animationsWithoutScale,
+						before: session.initialTransform,
+						after: {
 							...session.initialTransform,
 							scaleX: clampScaleNonZero(
 								session.initialTransform.scaleX * snappedScale,
@@ -693,10 +713,10 @@ export class TransformHandleController {
 			: snapScaleAxes({
 					proposedScaleX,
 					proposedScaleY,
-					position: session.initialTransform.position,
+					position: session.shownTransform.position,
 					baseWidth: session.baseWidth,
 					baseHeight: session.baseHeight,
-					rotation: session.initialTransform.rotate,
+					rotation: session.shownTransform.rotate,
 					canvasSize: this.deps.scene.getCanvasSize(),
 					snapThreshold,
 					preferredEdges: getPreferredEdge({ edge: session.edge }),
@@ -711,9 +731,11 @@ export class TransformHandleController {
 				trackId: session.trackId,
 				elementId: session.elementId,
 				updates: {
-					params: buildParamsWithTransform({
+					params: withChanges({
 						params: session.initialParams,
-						transform: {
+						animations: session.animationsWithoutScale,
+						before: session.initialTransform,
+						after: {
 							...session.initialTransform,
 							scaleX:
 								session.edge === "right" || session.edge === "left"
@@ -747,7 +769,8 @@ export class TransformHandleController {
 		if (deltaAngle > 180) deltaAngle -= 360;
 		if (deltaAngle < -180) deltaAngle += 360;
 
-		const newRotate = session.initialTransform.rotate + deltaAngle;
+		const { initialTransform: own, shownTransform: shown } = session;
+		const newRotate = shown.rotate + deltaAngle;
 		const { snappedRotation } = this.deps.input.isShiftHeld()
 			? { snappedRotation: newRotate }
 			: snapRotation({ proposedRotation: newRotate });
@@ -757,11 +780,14 @@ export class TransformHandleController {
 				trackId: session.trackId,
 				elementId: session.elementId,
 				updates: {
-					params: buildParamsWithTransform({
+					params: withChanges({
 						params: session.initialParams,
-						transform: {
+						animations: session.animations,
+						before: session.initialTransform,
+						after: {
 							...session.initialTransform,
-							rotate: snappedRotation,
+							// Moving with a mirrored clip, a turn goes the other way round.
+							rotate: shown === own ? snappedRotation : own.rotate + (snappedRotation - shown.rotate) * (shown.scaleY * own.scaleY < 0 ? -1 : 1),
 						},
 					}),
 				},
@@ -770,19 +796,30 @@ export class TransformHandleController {
 	}
 }
 
-function buildParamsWithTransform({
+/**
+ * What to save after a handle moved; no handle moves the position. A formula
+ * works on top of the saved value, so there the change is added to that: what is
+ * on screen at this moment is the formula's result, not the value.
+ */
+function withChanges({
 	params,
-	transform,
+	animations,
+	before,
+	after,
 }: {
 	params: ParamValues;
-	transform: Transform;
+	/** What stays on the clip afterwards. */
+	animations: ElementAnimations | undefined;
+	before: Transform;
+	after: Transform;
 }): ParamValues {
-	return {
-		...params,
-		"transform.positionX": transform.position.x,
-		"transform.positionY": transform.position.y,
-		"transform.scaleX": transform.scaleX,
-		"transform.scaleY": transform.scaleY,
-		"transform.rotate": transform.rotate,
-	};
+	const changed = { ...params };
+	for (const key of ["scaleX", "scaleY", "rotate"] as const) {
+		const path = `transform.${key}`;
+		const saved = params[path];
+		if (typeof saved !== "number" || !getPathExpression({ animations, propertyPath: path })) changed[path] = after[key];
+		else if (key === "rotate") changed[path] = saved + after.rotate - before.rotate;
+		else if (before[key] !== 0) changed[path] = saved * (after[key] / before[key]);
+	}
+	return changed;
 }

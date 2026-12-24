@@ -14,8 +14,8 @@ import {
 	SplitButtonSeparator,
 } from "@/components/ui/split-button";
 import { Slider } from "@/components/ui/slider";
+import { ReframePopover } from "@/reframe/components/reframe-popover";
 import { TIMELINE_ZOOM_BUTTON_FACTOR } from "./interaction";
-import { TIMELINE_ZOOM_MAX } from "@/timeline/scale";
 import { sliderToZoom, zoomToSlider } from "@/timeline/zoom-utils";
 import { ScenesView } from "@/components/editor/scenes-view";
 import { type TActionWithOptionalArgs, invokeAction } from "@/actions";
@@ -31,8 +31,10 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import {
 	Bookmark02Icon,
 	Delete02Icon,
-	SnowIcon,
 	ScissorIcon,
+	Undo02Icon,
+	Redo02Icon,
+	FitToScreenIcon,
 	MagnetIcon,
 	SearchAddIcon,
 	SearchMinusIcon,
@@ -45,31 +47,34 @@ import {
 	Unlink02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
+import { memo } from "react";
 import { OcRippleIcon } from "@/components/icons";
 import { GraphEditorPopover } from "./graph-editor/popover";
+import { useShortcutLabel } from "@/actions/use-shortcut-label";
 import { PopoverTrigger } from "@/components/ui/popover";
 import { useGraphEditorController } from "./graph-editor/use-controller";
+import { BackButton } from "@/nested/components/back-button";
+import { RecordButton } from "@/recording";
 
 export function TimelineToolbar({
 	zoomLevel,
 	minZoom,
-	setZoomLevel,
+	onZoomChange,
+	onZoomStep,
+	onFit,
 }: {
 	zoomLevel: number;
 	minZoom: number;
-	setZoomLevel: ({ zoom }: { zoom: number }) => void;
+	onZoomChange: (zoom: number) => void;
+	onZoomStep: (factor: number) => void;
+	onFit: () => void;
 }) {
-	const handleZoom = ({ direction }: { direction: "in" | "out" }) => {
-		const newZoomLevel =
-			direction === "in"
-				? Math.min(TIMELINE_ZOOM_MAX, zoomLevel * TIMELINE_ZOOM_BUTTON_FACTOR)
-				: Math.max(minZoom, zoomLevel / TIMELINE_ZOOM_BUTTON_FACTOR);
-		setZoomLevel({ zoom: newZoomLevel });
-	};
+	const handleZoom = ({ direction }: { direction: "in" | "out" }) =>
+		onZoomStep(direction === "in" ? TIMELINE_ZOOM_BUTTON_FACTOR : 1 / TIMELINE_ZOOM_BUTTON_FACTOR);
 
 	return (
 		<ScrollArea className="scrollbar-hidden">
-			<div className="flex h-10 items-center justify-between border-b px-2 py-1">
+			<div className="flex h-11 items-center justify-between gap-3 px-2.5">
 				<ToolbarLeftSection />
 
 				<SceneSelector />
@@ -77,55 +82,56 @@ export function TimelineToolbar({
 				<ToolbarRightSection
 					zoomLevel={zoomLevel}
 					minZoom={minZoom}
-					onZoomChange={(zoom) => setZoomLevel({ zoom })}
+					onZoomChange={onZoomChange}
 					onZoom={handleZoom}
+					onFit={onFit}
 				/>
 			</div>
 		</ScrollArea>
 	);
 }
 
-function ToolbarLeftSection() {
-	const editor = useEditor();
+// Neither of these depends on the zoom, which redraws the bar on every step.
+const ToolbarLeftSection = memo(function ToolbarLeftSection() {
 	const mediaAssets = useEditor((currentEditor) =>
 		currentEditor.media.getAssets(),
 	);
 	const { selectedElements } = useElementSelection();
 	const graphEditor = useGraphEditorController();
+	const canUndo = useEditor((e) => e.command.canUndo());
+	const canRedo = useEditor((e) => e.command.canRedo());
 	const isCurrentlyBookmarked = useEditor((e) =>
 		e.scenes.isBookmarked({ time: e.playback.getCurrentTime() }),
 	);
-	const selectedElement =
+	const selectedElement = useEditor((e) =>
 		selectedElements.length === 1
-			? (editor.timeline.getElementsWithTracks({
-					elements: selectedElements,
-				})[0] ?? null)
-			: null;
+			? (e.timeline.getElementsWithTracks({ elements: selectedElements })[0]?.element ?? null)
+			: null,
+	);
 	const selectedMediaAsset = (() => {
 		if (!selectedElement) {
 			return null;
 		}
 
-		const { element } = selectedElement;
-		if (!hasMediaId(element)) {
+		if (!hasMediaId(selectedElement)) {
 			return null;
 		}
 
-		return mediaAssets.find((asset) => asset.id === element.mediaId) ?? null;
+		return mediaAssets.find((asset) => asset.id === selectedElement.mediaId) ?? null;
 	})();
 	const canToggleSelectedSourceAudio =
 		!!selectedElement &&
-		canToggleSourceAudio(selectedElement.element, selectedMediaAsset);
+		canToggleSourceAudio(selectedElement, selectedMediaAsset);
 	const sourceAudioLabel =
-		selectedElement?.element.type === "video"
+		selectedElement?.type === "video"
 			? getSourceAudioActionLabel({
-					element: selectedElement.element,
+					element: selectedElement,
 				})
 			: "Extract audio";
 	const isSelectedSourceAudioSeparated =
-		selectedElement?.element.type === "video" &&
+		selectedElement?.type === "video" &&
 		isSourceAudioSeparated({
-			element: selectedElement.element,
+			element: selectedElement,
 		});
 
 	const handleAction = ({
@@ -143,20 +149,41 @@ function ToolbarLeftSection() {
 		<div className="flex items-center gap-1">
 			<TooltipProvider delayDuration={500}>
 				<ToolbarButton
+					icon={<HugeiconsIcon icon={Undo02Icon} />}
+					tooltip="Undo"
+					action="undo"
+					disabled={!canUndo}
+					onClick={({ event }) => handleAction({ action: "undo", event })}
+				/>
+
+				<ToolbarButton
+					icon={<HugeiconsIcon icon={Redo02Icon} />}
+					tooltip="Redo"
+					action="redo"
+					disabled={!canRedo}
+					onClick={({ event }) => handleAction({ action: "redo", event })}
+				/>
+
+				<div className="bg-border mx-1 h-5 w-px" />
+
+				<ToolbarButton
 					icon={<HugeiconsIcon icon={ScissorIcon} />}
-					tooltip="Split element"
+					tooltip="Split at playhead"
+					action="split"
 					onClick={({ event }) => handleAction({ action: "split", event })}
 				/>
 
 				<ToolbarButton
 					icon={<HugeiconsIcon icon={AlignLeftIcon} />}
-					tooltip="Split left"
+					tooltip="Delete left of playhead"
+					action="split-left"
 					onClick={({ event }) => handleAction({ action: "split-left", event })}
 				/>
 
 				<ToolbarButton
 					icon={<HugeiconsIcon icon={AlignRightIcon} />}
-					tooltip="Split right"
+					tooltip="Delete right of playhead"
+					action="split-right"
 					onClick={({ event }) =>
 						handleAction({ action: "split-right", event })
 					}
@@ -169,6 +196,7 @@ function ToolbarLeftSection() {
 						/>
 					}
 					tooltip={sourceAudioLabel}
+					action="toggle-source-audio"
 					disabled={!canToggleSelectedSourceAudio}
 					onClick={({ event }) =>
 						handleAction({ action: "toggle-source-audio", event })
@@ -177,34 +205,30 @@ function ToolbarLeftSection() {
 
 				<ToolbarButton
 					icon={<HugeiconsIcon icon={Copy01Icon} />}
-					tooltip="Duplicate element"
+					tooltip="Duplicate"
+					action="duplicate-selected"
 					onClick={({ event }) =>
 						handleAction({ action: "duplicate-selected", event })
 					}
 				/>
 
 				<ToolbarButton
-					icon={<HugeiconsIcon icon={SnowIcon} />}
-					tooltip="Freeze frame (coming soon)"
-					disabled={true}
-					onClick={({ event: _event }) => {}}
-				/>
-
-				<ToolbarButton
 					icon={<HugeiconsIcon icon={Delete02Icon} />}
-					tooltip="Delete element"
+					tooltip="Delete"
+					action="delete-selected"
 					onClick={({ event }) =>
 						handleAction({ action: "delete-selected", event })
 					}
 				/>
 
-				<div className="bg-border mx-1 h-6 w-px" />
+				<div className="bg-border mx-1 h-5 w-px" />
 
 				<Tooltip>
 					<ToolbarButton
 						icon={<HugeiconsIcon icon={Bookmark02Icon} />}
 						isActive={isCurrentlyBookmarked}
-						tooltip={isCurrentlyBookmarked ? "Remove bookmark" : "Add bookmark"}
+						tooltip={isCurrentlyBookmarked ? "Remove marker" : "Add marker"}
+						action="toggle-bookmark"
 						onClick={({ event }) =>
 							handleAction({ action: "toggle-bookmark", event })
 						}
@@ -240,19 +264,21 @@ function ToolbarLeftSection() {
 						}
 					/>
 				</GraphEditorPopover>
+
+				<RecordButton />
 			</TooltipProvider>
 		</div>
 	);
-}
+});
 
-function SceneSelector() {
-	const editor = useEditor();
-	const currentScene = editor.scenes.getActiveScene();
+const SceneSelector = memo(function SceneSelector() {
+	const name = useEditor((e) => e.scenes.getActiveSceneOrNull()?.name);
 
 	return (
-		<div>
-			<SplitButton className="border-foreground/10 border">
-				<SplitButtonLeft>{currentScene?.name || "No Scene"}</SplitButtonLeft>
+		<div className="flex items-center gap-1.5">
+			<BackButton />
+			<SplitButton>
+				<SplitButtonLeft>{name || "No Scene"}</SplitButtonLeft>
 				<SplitButtonSeparator />
 				<ScenesView>
 					<SplitButtonRight onClick={() => {}}>
@@ -260,20 +286,23 @@ function SceneSelector() {
 					</SplitButtonRight>
 				</ScenesView>
 			</SplitButton>
+			<ReframePopover />
 		</div>
 	);
-}
+});
 
 function ToolbarRightSection({
 	zoomLevel,
 	minZoom,
 	onZoomChange,
 	onZoom,
+	onFit,
 }: {
 	zoomLevel: number;
 	minZoom: number;
 	onZoomChange: (zoom: number) => void;
 	onZoom: (options: { direction: "in" | "out" }) => void;
+	onFit: () => void;
 }) {
 	const snappingEnabled = useTimelineStore((s) => s.snappingEnabled);
 	const rippleEditingEnabled = useTimelineStore((s) => s.rippleEditingEnabled);
@@ -286,7 +315,8 @@ function ToolbarRightSection({
 				<ToolbarButton
 					icon={<HugeiconsIcon icon={MagnetIcon} />}
 					isActive={snappingEnabled}
-					tooltip="Auto snapping"
+					tooltip="Snapping"
+					action="toggle-snapping"
 					onClick={() => toggleSnapping()}
 				/>
 
@@ -294,22 +324,25 @@ function ToolbarRightSection({
 					icon={<OcRippleIcon size={24} className="scale-110" />}
 					isActive={rippleEditingEnabled}
 					tooltip="Ripple editing"
+					action="toggle-ripple-editing"
 					onClick={() => toggleRippleEditing()}
 				/>
 			</TooltipProvider>
 
-			<div className="bg-border mx-1 h-6 w-px" />
+			<div className="bg-border mx-1 h-5 w-px" />
 
 			<div className="flex items-center gap-1">
 				<Button
-					variant="text"
+					variant="ghost"
 					size="icon"
+					aria-label="Zoom out"
 					onClick={() => onZoom({ direction: "out" })}
 				>
 					<HugeiconsIcon icon={SearchMinusIcon} />
 				</Button>
 				<Slider
 					className="w-28"
+					aria-label="Timeline zoom"
 					value={[zoomToSlider({ zoomLevel, minZoom })]}
 					onValueChange={(values) =>
 						onZoomChange(sliderToZoom({ sliderPosition: values[0], minZoom }))
@@ -319,12 +352,21 @@ function ToolbarRightSection({
 					step={0.005}
 				/>
 				<Button
-					variant="text"
+					variant="ghost"
 					size="icon"
+					aria-label="Zoom in"
 					onClick={() => onZoom({ direction: "in" })}
 				>
 					<HugeiconsIcon icon={SearchAddIcon} />
 				</Button>
+				<TooltipProvider delayDuration={500}>
+					<ToolbarButton
+						icon={<HugeiconsIcon icon={FitToScreenIcon} />}
+						tooltip="Fit whole video"
+						action="timeline-zoom-fit"
+						onClick={() => onFit()}
+					/>
+				</TooltipProvider>
 			</div>
 		</div>
 	);
@@ -337,23 +379,28 @@ function ToolbarButton({
 	disabled,
 	isActive,
 	buttonWrapper,
+	action,
 }: {
 	icon: React.ReactNode;
 	tooltip: string;
+	action?: TActionWithOptionalArgs;
 	onClick?: ({ event }: { event: React.MouseEvent }) => void;
 	disabled?: boolean;
 	isActive?: boolean;
 	buttonWrapper?: (button: React.ReactElement) => React.ReactElement;
 }) {
+	const key = useShortcutLabel(action);
 	const button = (
 		<Button
-			variant={isActive ? "secondary" : "text"}
+			aria-label={tooltip}
+			variant={isActive ? "secondary" : "ghost"}
 			size="icon"
 			disabled={disabled}
 			onClick={onClick ? (event) => onClick({ event }) : undefined}
 			className={cn(
-				"rounded-sm",
-				disabled ? "cursor-not-allowed opacity-50" : "",
+				"size-7.5",
+				!isActive && "text-foreground/85",
+				disabled && "cursor-not-allowed opacity-40",
 			)}
 		>
 			{icon}
@@ -370,7 +417,10 @@ function ToolbarButton({
 	return (
 		<Tooltip delayDuration={200}>
 			<TooltipTrigger asChild>{trigger}</TooltipTrigger>
-			<TooltipContent>{tooltip}</TooltipContent>
+			<TooltipContent>
+				{tooltip}
+				{key && <kbd className="keycap">{key}</kbd>}
+			</TooltipContent>
 		</Tooltip>
 	);
 }

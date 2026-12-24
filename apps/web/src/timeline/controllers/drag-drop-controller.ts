@@ -1,4 +1,6 @@
 import type { DragEvent } from "react";
+import { EditorCore } from "@/core";
+import { importWithMessages } from "@/media/import-files";
 import { processMediaAssets } from "@/media/processing";
 import { showMediaUploadToast } from "@/media/upload-toast";
 import {
@@ -440,7 +442,15 @@ export class DragDropController {
 		const mediaAsset = this.config
 			.getMediaAssets()
 			.find((asset) => asset.id === dragData.id);
-		if (!mediaAsset) return;
+		if (!mediaAsset) {
+			const track = orderedTracks({ sceneTracks: this.config.getSceneTracks() })[target.trackIndex];
+			dragData.onDrop?.({
+				startTime: target.xPosition,
+				trackId: target.isNewTrack ? null : (track?.id ?? null),
+				trackIndex: target.trackIndex,
+			});
+			return;
+		}
 
 		const trackType: TrackType =
 			dragData.mediaType === "audio" ? "audio" : "video";
@@ -491,7 +501,7 @@ export class DragDropController {
 	}
 
 	private async executeFileDrop({
-		files,
+		files: dropped,
 		mouseX,
 		mouseY,
 	}: {
@@ -502,6 +512,8 @@ export class DragDropController {
 		const projectId = this.config.getActiveProjectId();
 		if (!projectId) return;
 
+		const files = await importWithMessages({ editor: EditorCore.getInstance(), files: dropped });
+		if (files.length === 0) return;
 		await showMediaUploadToast({
 			filesCount: files.length,
 			promise: async () => {

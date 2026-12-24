@@ -4,9 +4,12 @@ import { useEditor } from "@/editor/use-editor";
 import {
 	buildGraphicParamPath,
 	getKeyframeAtTime,
+	getPathExpression,
 	hasKeyframesForPath,
+	resolveValueBeforeExpression,
 	upsertPathKeyframe,
 } from "@/animation";
+import { isLeafChannelData } from "@/animation/channel-data";
 import type {
 	AnimationPath,
 	ElementAnimations,
@@ -15,9 +18,26 @@ import {
 	coerceParamValue,
 	getParamChannelLayout,
 	type ParamDefinition,
+	type ParamValue,
 } from "@/params";
-import type { TimelineElement } from "@/timeline";
+import { findTrackInSceneTracks, type TimelineElement } from "@/timeline";
+import { resolveAnimationTarget } from "@/timeline/animation-targets";
 import type { MediaTime } from "@/wasm";
+
+/** What the formula button needs to know about its row. */
+export interface FormulaSetting {
+	trackId: string;
+	elementId: string;
+	propertyPath: AnimationPath;
+	localTime: MediaTime;
+	expression: string;
+	/** What the setting is without its formula: that part can still be edited. Null when there is no formula. */
+	ownValue: ParamValue | null;
+	keyframeCount: number;
+}
+
+/** The setting comes along with the toggle, so every panel with a keyframe button gets a formula button too. */
+export type KeyframeToggleHandler = (() => void) & { formula?: FormulaSetting };
 
 export interface KeyframedParamPropertyResult {
 	hasAnimatedKeyframes: boolean;
@@ -25,7 +45,7 @@ export interface KeyframedParamPropertyResult {
 	keyframeIdAtTime: string | null;
 	onPreview: (value: number | string | boolean) => void;
 	onCommit: () => void;
-	toggleKeyframe: () => void;
+	toggleKeyframe: KeyframeToggleHandler;
 }
 
 export function useKeyframedParamProperty({
@@ -71,6 +91,18 @@ export function useKeyframedParamProperty({
 	const isKeyframedAtTime = keyframeAtTime !== null;
 	const shouldUseAnimatedChannel =
 		hasAnimatedKeyframes && isPlayheadWithinElementRange;
+	const channel = animations?.[resolvedPropertyPath];
+	const expression = getPathExpression({
+		animations,
+		propertyPath: resolvedPropertyPath,
+	});
+	const ownValue = useOwnValue({
+		isNeeded: expression !== "",
+		trackId,
+		elementId,
+		propertyPath: resolvedPropertyPath,
+		localTime,
+	});
 
 	const previewValue: KeyframedParamPropertyResult["onPreview"] = (value) => {
 		if (shouldUseAnimatedChannel) {
@@ -136,7 +168,8 @@ export function useKeyframedParamProperty({
 					elementId,
 					propertyPath: resolvedPropertyPath,
 					time: localTime,
-					value: resolvedValue,
+					// The formula comes on top, so its result must not go in as well.
+					value: ownValue ?? resolvedValue,
 				},
 			],
 		});
@@ -148,6 +181,46 @@ export function useKeyframedParamProperty({
 		keyframeIdAtTime,
 		onPreview: previewValue,
 		onCommit: () => editor.timeline.commitPreview(),
-		toggleKeyframe,
+		toggleKeyframe: Object.assign(toggleKeyframe, {
+			formula: {
+				trackId,
+				elementId,
+				propertyPath: resolvedPropertyPath,
+				localTime,
+				expression,
+				ownValue,
+				keyframeCount: isLeafChannelData(channel) ? channel.keys.length : 0,
+			},
+		}),
 	};
+}
+
+/** The setting without its formula, also while it is being dragged. */
+function useOwnValue({
+	isNeeded,
+	trackId,
+	elementId,
+	propertyPath,
+	localTime,
+}: {
+	isNeeded: boolean;
+	trackId: string;
+	elementId: string;
+	propertyPath: AnimationPath;
+	localTime: MediaTime;
+}): ParamValue | null {
+	const element = useEditor((editor) => {
+		const tracks = isNeeded ? editor.timeline.getPreviewTracks() : null;
+		const track = tracks && findTrackInSceneTracks({ tracks, trackId });
+		return track?.elements.find(({ id }) => id === elementId) ?? null;
+	});
+	const baseValue =
+		element && resolveAnimationTarget({ element, path: propertyPath })?.getBaseValue();
+	if (!element || baseValue === null || baseValue === undefined) return null;
+	return resolveValueBeforeExpression({
+		animations: element.animations,
+		propertyPath,
+		localTime,
+		fallbackValue: baseValue,
+	});
 }

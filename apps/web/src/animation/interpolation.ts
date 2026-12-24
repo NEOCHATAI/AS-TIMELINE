@@ -174,6 +174,7 @@ export function normalizeDiscreteChannel({
 export function isScalarChannel(channel: AnimationChannel): channel is ScalarAnimationChannel {
 	return (
 		"extrapolation" in channel ||
+		"expression" in channel ||
 		channel.keys.some((keyframe) => "segmentToNext" in keyframe)
 	);
 }

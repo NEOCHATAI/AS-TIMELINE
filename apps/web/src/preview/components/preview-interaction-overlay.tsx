@@ -3,28 +3,33 @@ import { usePreviewViewport } from "@/preview/components/preview-viewport";
 import { usePreviewInteraction } from "@/preview/hooks/use-preview-interaction";
 import type { SnapLine } from "@/preview/preview-snap";
 import { TransformHandles } from "./transform-handles";
+import { TargetOverlay } from "@/follow/components/target-overlay";
+import { WhiteBalanceOverlay } from "@/grading/components/white-balance-overlay";
 import { MaskHandles } from "./mask-handles";
 import { SnapGuides } from "./snap-guides";
 import { TextEditOverlay } from "./text-edit-overlay";
 import { usePropertiesStore } from "@/components/editor/panels/properties/stores/properties-store";
+import { editedClips } from "@/editing/links";
 import { useEditor } from "@/editor/use-editor";
 
 export function PreviewInteractionOverlay() {
 	const [snapLines, setSnapLines] = useState<SnapLine[]>([]);
-	const editor = useEditor();
 	const viewport = usePreviewViewport();
-	const selectedElements = useEditor((e) => e.selection.getSelectedElements());
+	const editor = useEditor();
+	const selected = useEditor((e) => e.selection.getSelectedElements());
+	const selectedElements = editedClips({ tracks: editor.scenes.getActiveScene().tracks, selected });
 	const activeTabPerType = usePropertiesStore((s) => s.activeTabPerType);
 
 	const selectedRef =
 		selectedElements.length === 1 ? selectedElements[0] : null;
-	const activeTrack = selectedRef
-		? editor.timeline.getTrackById({ trackId: selectedRef.trackId })
-		: null;
-	const activeElement =
-		activeTrack?.elements.find(
-			(element) => element.id === selectedRef?.elementId,
-		) ?? null;
+	const activeElement = useEditor((e) =>
+		selectedRef
+			? (e.timeline.getElementsWithTracks({ elements: [selectedRef] })[0]?.element ?? null)
+			: null,
+	);
+	const isTrackMode = activeElement?.type === "video" && activeTabPerType.video === "track";
+	const trackTarget =
+		isTrackMode && selectedRef && activeElement.type === "video" ? { trackId: selectedRef.trackId, clip: activeElement } : null;
 	const isMaskMode = activeElement
 		? activeTabPerType[activeElement.type] === "masks"
 		: false;
@@ -94,9 +99,12 @@ export function PreviewInteractionOverlay() {
 				/>
 			) : isMaskMode ? (
 				<MaskHandles onSnapLinesChange={setSnapLines} />
+			) : trackTarget ? (
+				<TargetOverlay {...trackTarget} />
 			) : (
 				<TransformHandles onSnapLinesChange={setSnapLines} />
 			)}
+			<WhiteBalanceOverlay />
 			<SnapGuides lines={snapLines} />
 		</div>
 	);

@@ -1,100 +1,39 @@
 "use client";
 
-import { createContext, useContext } from "react";
-import { useEditor } from "@/editor/use-editor";
-import { useAssetsPanelStore } from "@/components/editor/panels/assets/assets-panel-store";
-import { AudioWaveform, WAVEFORM_GAIN_SAMPLE_COUNT } from "./audio-waveform";
-import { AudioVolumeLine } from "./audio-volume-line";
-import { useElementPreview } from "@/timeline/hooks/use-element-preview";
-import {
-	useKeyframeDrag,
-	type KeyframeDragState,
-} from "@/timeline/hooks/element/use-keyframe-drag";
-import { useKeyframeSelection } from "@/timeline/hooks/element/use-keyframe-selection";
-import { useKeyframeBoxSelect } from "@/timeline/hooks/element/use-keyframe-box-select";
-import { SelectionBox } from "@/selection/selection-box";
+import { KeyframeIcon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { memo, type ReactNode, useMemo } from "react";
+import { invokeAction } from "@/actions";
 import { getElementKeyframes } from "@/animation";
+import type { ElementKeyframe, SelectedKeyframeRef } from "@/animation/types";
+import type { MediaAsset } from "@/media/types";
+import { SelectionBox } from "@/selection/selection-box";
+import type { SelectionBoxBounds } from "@/selection/types";
+import type { TimelineElement as TimelineElementType, TimelineTrack } from "@/timeline";
 import {
-	canElementHaveAudio,
 	canElementBeHidden,
-	hasElementEffects,
-	hasMediaId,
+	getTimelinePixelsPerSecond,
 	timelineTimeToPixels,
 	timelineTimeToSnappedPixels,
 } from "@/timeline";
-import { getTrackHeight } from "./track-layout";
-import { getTimelineElementClassName, TIMELINE_TRACK_THEME } from "./theme";
-import {
-	ContextMenu,
-	ContextMenuContent,
-	ContextMenuItem,
-	ContextMenuSeparator,
-	ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import type { SelectionBoxBounds } from "@/selection/types";
-import type {
-	TimelineElement as TimelineElementType,
-	TimelineTrack,
-	ElementDragView,
-	VideoElement,
-	ImageElement,
-	AudioElement,
-} from "@/timeline";
-import type { MediaAsset } from "@/media/types";
-import { mediaSupportsAudio } from "@/media/media-utils";
-import {
-	canToggleSourceAudio,
-	getSourceAudioActionLabel,
-	isSourceAudioSeparated,
-} from "@/timeline/audio-separation";
-import { buildWaveformGainSamples, isElementMuted } from "@/timeline/audio-state";
-import { getTimelinePixelsPerSecond } from "@/timeline";
-import { buildWaveformSourceKey } from "@/media/waveform-summary";
-import { addMediaTime, type MediaTime, TICKS_PER_SECOND } from "@/wasm";
-import {
-	getActionDefinition,
-	type TAction,
-	type TActionWithOptionalArgs,
-	invokeAction,
-} from "@/actions";
-import { useElementSelection } from "@/timeline/hooks/element/use-element-selection";
-import { resolveStickerId } from "@/stickers";
-import { buildGraphicPreviewUrl } from "@/graphics";
-import Image from "next/image";
-import {
-	ScissorIcon,
-	Delete02Icon,
-	Copy01Icon,
-	ViewIcon,
-	ViewOffSlashIcon,
-	VolumeHighIcon,
-	VolumeOffIcon,
-	VolumeMute02Icon,
-	Search01Icon,
-	Exchange01Icon,
-	KeyframeIcon,
-	MagicWand05Icon,
-} from "@hugeicons/core-free-icons";
-import { HugeiconsIcon } from "@hugeicons/react";
-import { uppercase } from "@/utils/string";
-import { useMemo, type ComponentProps, type ReactNode } from "react";
-import type { SelectedKeyframeRef, ElementKeyframe } from "@/animation/types";
-import { cn } from "@/utils/ui";
-import { usePropertiesStore } from "@/components/editor/panels/properties/stores/properties-store";
+import { useKeyframeBoxSelect } from "@/timeline/hooks/element/use-keyframe-box-select";
+import { type KeyframeDragState, useKeyframeDrag } from "@/timeline/hooks/element/use-keyframe-drag";
+import { useKeyframeSelection } from "@/timeline/hooks/element/use-keyframe-selection";
 import { getTrackTypeForElementType } from "@/timeline/placement/compatibility";
 import { useTimelineStore } from "@/timeline/timeline-store";
+import { cn } from "@/utils/ui";
+import { hasFootage, touchingAt } from "@/editing/clips";
+import { labelColor } from "@/editing/labels";
+import type { MediaTime } from "@/wasm";
+import { ClipContent, type ClipPlace } from "./clip-content";
+import { type ExpandedRow, getExpandedRows, getExpansionHeight } from "./expanded-layout";
 import { KEYFRAME_LANE_HEIGHT_PX } from "./layout";
-import {
-	getExpandedRows,
-	getExpansionHeight,
-	type ExpandedRow,
-} from "./expanded-layout";
+import { getTimelineElementClassName } from "./theme";
+import { getTrackHeight } from "./track-layout";
 
 const KEYFRAME_INDICATOR_MIN_WIDTH_PX = 40;
 const ELEMENT_RING_WIDTH_PX = 1.5;
-
-const PixelsPerSecondContext = createContext<number | null>(null);
-const THUMBNAIL_ASPECT_RATIO = 16 / 9;
+const LABEL_STRIP_PX = 5;
 
 interface KeyframeIndicator {
 	time: MediaTime;
@@ -102,7 +41,7 @@ interface KeyframeIndicator {
 	keyframes: SelectedKeyframeRef[];
 }
 
-export function buildKeyframeIndicator({
+function buildKeyframeIndicator({
 	keyframe,
 	trackId,
 	elementId,
@@ -138,7 +77,7 @@ export function buildKeyframeIndicator({
 	};
 }
 
-export function getKeyframeIndicators({
+function getKeyframeIndicators({
 	keyframes,
 	trackId,
 	elementId,
@@ -185,22 +124,7 @@ export function getKeyframeIndicators({
 	return [...keyframesByTime.values()].sort((a, b) => a.time - b.time);
 }
 
-export function getDisplayShortcut({ action }: { action: TAction }) {
-	const defaultShortcuts = getActionDefinition({ action }).defaultShortcuts;
-	if (!defaultShortcuts?.length) {
-		return "";
-	}
-
-	return uppercase({
-		string: defaultShortcuts[0].replace("+", " "),
-	});
-}
-
-interface TimelineElementProps {
-	element: TimelineElementType;
-	track: TimelineTrack;
-	zoomLevel: number;
-	isSelected: boolean;
+export interface ClipHandlers {
 	onResizeStart: (params: {
 		event: React.MouseEvent;
 		element: TimelineElementType;
@@ -210,304 +134,211 @@ interface TimelineElementProps {
 	onElementMouseDown: (params: {
 		event: React.MouseEvent;
 		element: TimelineElementType;
+		track: TimelineTrack;
 	}) => void;
 	onElementClick: (params: {
 		event: React.MouseEvent;
 		element: TimelineElementType;
+		track: TimelineTrack;
 	}) => void;
-	dragView: ElementDragView;
-	isDropTarget?: boolean;
 }
 
-export function TimelineElement({
+interface TimelineElementProps extends ClipHandlers {
+	/** The clip as saved: what clicks and drags act on. */
+	element: TimelineElementType;
+	/** The clip as it looks now, with a change still being made on it. */
+	displayElement: TimelineElementType;
+	track: TimelineTrack;
+	mediaAsset: MediaAsset | null;
+	zoomLevel: number;
+	isSelected: boolean;
+	/** Where a clip being dragged is right now; null when it isn't. */
+	draggedStart: MediaTime | null;
+	dragOffsetY: number;
+	isDropTarget: boolean;
+}
+
+/**
+ * One clip. It holds no subscriptions of its own: everything it needs comes in
+ * as props, so a clip only renders again when it is the one that changed.
+ */
+export const TimelineElement = memo(function TimelineElement(props: TimelineElementProps) {
+	const hasKeyframes = useMemo(
+		() => getElementKeyframes({ animations: props.element.animations }).length > 0,
+		[props.element.animations],
+	);
+	return hasKeyframes ? <KeyframedClip {...props} /> : <Clip {...props} />;
+});
+
+function getClipPlace({
+	displayElement,
+	draggedStart,
+	zoomLevel,
+}: Pick<TimelineElementProps, "displayElement" | "draggedStart" | "zoomLevel">): ClipPlace {
+	return {
+		left: timelineTimeToSnappedPixels({ time: draggedStart ?? displayElement.startTime, zoomLevel }),
+		width: timelineTimeToPixels({ time: displayElement.duration, zoomLevel }),
+		pixelsPerSecond: getTimelinePixelsPerSecond({ zoomLevel }),
+	};
+}
+
+function Clip({
 	element,
+	displayElement,
 	track,
+	mediaAsset,
 	zoomLevel,
 	isSelected,
+	draggedStart,
+	dragOffsetY,
+	isDropTarget,
 	onResizeStart,
 	onElementMouseDown,
 	onElementClick,
-	dragView,
-	isDropTarget = false,
-}: TimelineElementProps) {
-	const mediaAssets = useEditor((e) => e.media.getAssets());
-	const { selectedElements } = useElementSelection();
-	const requestRevealMedia = useAssetsPanelStore((s) => s.requestRevealMedia);
-	const { renderElement } = useElementPreview({
-		trackId: track.id,
-		elementId: element.id,
-		fallback: element,
-	});
+	keyframeMarks,
+	expandedLanes,
+	expansionHeight = 0,
+}: TimelineElementProps & {
+	keyframeMarks?: ReactNode;
+	expandedLanes?: ReactNode;
+	expansionHeight?: number;
+}) {
+	const place = getClipPlace({ displayElement, draggedStart, zoomLevel });
+	const baseTrackHeight = getTrackHeight({ type: track.type });
 
-	let mediaAsset: MediaAsset | null = null;
-
-	if (hasMediaId(element)) {
-		mediaAsset =
-			mediaAssets.find((asset) => asset.id === element.mediaId) ?? null;
-	}
-
-	const hasAudio = mediaSupportsAudio({ media: mediaAsset });
-
-	const isCurrentElementSelected = selectedElements.some(
-		(selected) =>
-			selected.elementId === element.id && selected.trackId === track.id,
+	return (
+		<div
+			className="absolute top-0 select-none"
+			data-element-id={element.id}
+			style={{
+				left: `${place.left}px`,
+				width: `${place.width}px`,
+				height: expansionHeight > 0 ? `${baseTrackHeight + expansionHeight}px` : "100%",
+				transform: draggedStart === null ? undefined : `translate3d(0, ${dragOffsetY}px, 0)`,
+			}}
+		>
+			<ElementInner
+				element={element}
+				displayElement={displayElement}
+				track={track}
+				isSelected={isSelected}
+				isExpanded={expansionHeight > 0}
+				baseTrackHeight={baseTrackHeight}
+				expandedContent={expandedLanes}
+				mediaAsset={mediaAsset}
+				place={place}
+				onElementClick={onElementClick}
+				onElementMouseDown={onElementMouseDown}
+				onResizeStart={onResizeStart}
+				isDropTarget={isDropTarget}
+			/>
+			{(["in", "out"] as const).map((edge) => {
+				const transition = displayElement[edge === "in" ? "transitionIn" : "transitionOut"];
+				if (!transition) return null;
+				return (
+					<div
+						key={edge}
+						data-testid={`transition-${edge}`}
+						className={cn("transition-mark", edge === "out" && "is-out")}
+						style={{
+							height: `${baseTrackHeight}px`,
+							width: `${Math.min(1, transition.duration / displayElement.duration) * 100}%`,
+						}}
+					/>
+				);
+			})}
+			{isSelected && keyframeMarks && (
+				<div
+					className="pointer-events-none absolute inset-x-0 top-0 overflow-hidden"
+					style={{ height: `${baseTrackHeight}px` }}
+				>
+					{keyframeMarks}
+				</div>
+			)}
+		</div>
 	);
+}
 
-	const isDragging = dragView.kind === "dragging";
-	const dragTimeOffset = isDragging
-		? dragView.memberTimeOffsets.get(element.id)
-		: undefined;
-	const isBeingDragged = dragTimeOffset !== undefined;
-	const dragOffsetY =
-		isDragging && isBeingDragged
-			? dragView.currentMouseY - dragView.startMouseY
-			: 0;
-	const elementStartTime =
-		isDragging && isBeingDragged
-			? addMediaTime({ a: dragView.currentTime, b: dragTimeOffset })
-			: renderElement.startTime;
-	const displayedStartTime = elementStartTime;
-	const displayedDuration = renderElement.duration;
-	const elementWidth = timelineTimeToPixels({
-		time: displayedDuration,
-		zoomLevel,
-	});
-	const timelinePixelsPerSecond = getTimelinePixelsPerSecond({ zoomLevel });
-	const elementLeft = timelineTimeToSnappedPixels({
-		time: displayedStartTime,
-		zoomLevel,
-	});
-	const keyframeIndicators = isSelected
-		? getKeyframeIndicators({
-				keyframes: getElementKeyframes({ animations: element.animations }),
-				trackId: track.id,
-				elementId: element.id,
-				displayedStartTime,
-				zoomLevel,
-				elementLeft,
-				elementWidth,
-			})
-		: [];
-
-	const {
-		keyframeDragState,
-		handleKeyframeMouseDown,
-		handleKeyframeClick,
-		getVisualOffsetPx,
-	} = useKeyframeDrag({ zoomLevel, element, displayedStartTime });
-
-	const elementKeyframes = getElementKeyframes({
-		animations: element.animations,
-	});
-
-	const isExpanded = useTimelineStore((s) =>
-		s.expandedElementIds.has(element.id),
+/** A clip with keyframes, which adds the diamonds and their lanes. */
+function KeyframedClip(props: TimelineElementProps) {
+	const { element, displayElement, track, zoomLevel, isSelected, draggedStart } = props;
+	const displayedStartTime = draggedStart ?? displayElement.startTime;
+	const { left, width } = getClipPlace(props);
+	const keyframes = useMemo(
+		() => getElementKeyframes({ animations: element.animations }),
+		[element.animations],
 	);
-	const toggleElementExpanded = useTimelineStore(
-		(s) => s.toggleElementExpanded,
-	);
-	const expandedRows = useMemo(
-		() =>
-			isExpanded ? getExpandedRows({ animations: element.animations }) : [],
+	const { keyframeDragState, handleKeyframeMouseDown, handleKeyframeClick, getVisualOffsetPx } =
+		useKeyframeDrag({ zoomLevel, element, displayedStartTime });
+	const isExpanded = useTimelineStore((s) => s.expandedElementIds.has(element.id));
+	const rows = useMemo(
+		() => (isExpanded ? getExpandedRows({ animations: element.animations }) : []),
 		[isExpanded, element.animations],
 	);
-
 	const {
-		containerRef: expandedLanesRef,
-		selectionBox: keyframeSelectionBox,
-		isBoxSelecting: isKeyframeBoxSelecting,
+		containerRef,
+		selectionBox,
+		isBoxSelecting,
 		handleExpandedAreaMouseDown,
 		handleExpandedAreaClick,
 	} = useKeyframeBoxSelect({
 		trackId: track.id,
 		elementId: element.id,
-		rows: expandedRows,
-		keyframes: elementKeyframes,
+		rows,
+		keyframes,
 		displayedStartTime,
 		zoomLevel,
-		elementLeft,
+		elementLeft: left,
 	});
 
-	const handleRevealInMedia = ({ event }: { event: React.MouseEvent }) => {
-		event.stopPropagation();
-		if (hasMediaId(element)) {
-			requestRevealMedia(element.mediaId);
-		}
-	};
-
-	const isMuted = canElementHaveAudio(element) && isElementMuted({ element });
-	const canToggleCurrentSourceAudio =
-		selectedElements.length === 1 &&
-		isCurrentElementSelected &&
-		canToggleSourceAudio(element, mediaAsset);
-	const sourceAudioLabel =
-		element.type === "video"
-			? getSourceAudioActionLabel({ element })
-			: "Extract audio";
-	const isElementSourceAudioSeparated =
-		element.type === "video" && isSourceAudioSeparated({ element });
-	const hasKeyframes = elementKeyframes.length > 0;
-	const expansionHeight = getExpansionHeight({ rows: expandedRows });
-	const baseTrackHeight = getTrackHeight({ type: track.type });
-
-	const expandedContent =
-		isExpanded && expandedRows.length > 0 ? (
-			<ExpandedKeyframeLanes
-				rows={expandedRows}
-				keyframes={elementKeyframes}
-				trackId={track.id}
-				elementId={element.id}
-				displayedStartTime={displayedStartTime}
-				zoomLevel={zoomLevel}
-				elementLeft={elementLeft}
-				keyframeDragState={keyframeDragState}
-				onKeyframeMouseDown={handleKeyframeMouseDown}
-				onKeyframeClick={handleKeyframeClick}
-				getVisualOffsetPx={getVisualOffsetPx}
-				containerRef={expandedLanesRef}
-				onLaneMouseDown={handleExpandedAreaMouseDown}
-				onLaneClick={handleExpandedAreaClick}
-				selectionBox={keyframeSelectionBox}
-				isBoxSelecting={isKeyframeBoxSelecting}
-			/>
-		) : null;
-
 	return (
-		<PixelsPerSecondContext.Provider value={timelinePixelsPerSecond}>
-			<ContextMenu>
-				<ContextMenuTrigger asChild>
-					<div
-						className="absolute top-0 select-none"
-						style={{
-							left: `${elementLeft}px`,
-							width: `${elementWidth}px`,
-							height:
-								expandedRows.length > 0
-									? `${baseTrackHeight + expansionHeight}px`
-									: "100%",
-							transform:
-								isDragging && isBeingDragged
-									? `translate3d(0, ${dragOffsetY}px, 0)`
-									: undefined,
-						}}
-					>
-						<ElementInner
-							element={element}
-							displayElement={renderElement}
-							track={track}
-							isSelected={isSelected}
-							isExpanded={expandedRows.length > 0}
-							baseTrackHeight={baseTrackHeight}
-							expandedContent={expandedContent}
-							onElementClick={onElementClick}
-							onElementMouseDown={onElementMouseDown}
-							onResizeStart={onResizeStart}
-							isDropTarget={isDropTarget}
-						/>
-						{isSelected && (
-							<div
-								className="pointer-events-none absolute inset-x-0 top-0 overflow-hidden"
-								style={{ height: `${baseTrackHeight}px` }}
-							>
-								<KeyframeIndicators
-									indicators={keyframeIndicators}
-									dragState={keyframeDragState}
-									displayedStartTime={displayedStartTime}
-									elementLeft={elementLeft}
-									onKeyframeMouseDown={handleKeyframeMouseDown}
-									onKeyframeClick={handleKeyframeClick}
-									getVisualOffsetPx={getVisualOffsetPx}
-								/>
-							</div>
-						)}
-					</div>
-				</ContextMenuTrigger>
-				<ContextMenuContent className="w-64">
-					<ActionMenuItem
-						action="split"
-						icon={<HugeiconsIcon icon={ScissorIcon} />}
-					>
-						Split
-					</ActionMenuItem>
-					<CopyMenuItem />
-					{selectedElements.length === 1 && (
-						<ActionMenuItem
-							action="duplicate-selected"
-							icon={<HugeiconsIcon icon={Copy01Icon} />}
-						>
-							Duplicate
-						</ActionMenuItem>
-					)}
-					{canElementHaveAudio(element) && hasAudio && (
-						<MuteMenuItem
-							isMultipleSelected={selectedElements.length > 1}
-							isCurrentElementSelected={isCurrentElementSelected}
-							isMuted={isMuted}
-						/>
-					)}
-					{canToggleCurrentSourceAudio && (
-						<ContextMenuItem
-							icon={
-								<HugeiconsIcon
-									icon={
-										isElementSourceAudioSeparated ? ScissorIcon : ScissorIcon
-									}
-								/>
-							}
-							onClick={(event: React.MouseEvent) => {
-								event.stopPropagation();
-								invokeAction("toggle-source-audio");
-							}}
-						>
-							{sourceAudioLabel}
-						</ContextMenuItem>
-					)}
-					{canElementBeHidden(element) && (
-						<VisibilityMenuItem
-							element={element}
-							isMultipleSelected={selectedElements.length > 1}
-							isCurrentElementSelected={isCurrentElementSelected}
-						/>
-					)}
-					{hasKeyframes && (
-						<ContextMenuItem
-							icon={<HugeiconsIcon icon={KeyframeIcon} />}
-							onClick={(event: React.MouseEvent) => {
-								event.stopPropagation();
-								toggleElementExpanded(element.id);
-							}}
-						>
-							{isExpanded ? "Collapse keyframes" : "Expand keyframes"}
-						</ContextMenuItem>
-					)}
-					{selectedElements.length === 1 && hasMediaId(element) && (
-						<>
-							<ContextMenuItem
-								icon={<HugeiconsIcon icon={Search01Icon} />}
-								onClick={(event: React.MouseEvent) =>
-									handleRevealInMedia({ event })
-								}
-							>
-								Reveal media
-							</ContextMenuItem>
-							<ContextMenuItem
-								icon={<HugeiconsIcon icon={Exchange01Icon} />}
-								disabled
-							>
-								Replace media
-							</ContextMenuItem>
-						</>
-					)}
-					<ContextMenuSeparator />
-					<DeleteMenuItem
-						isMultipleSelected={selectedElements.length > 1}
-						isCurrentElementSelected={isCurrentElementSelected}
-						elementType={element.type}
-						selectedCount={selectedElements.length}
+		<Clip
+			{...props}
+			expansionHeight={rows.length > 0 ? getExpansionHeight({ rows }) : 0}
+			keyframeMarks={
+				isSelected && (
+					<KeyframeIndicators
+						indicators={getKeyframeIndicators({
+							keyframes,
+							trackId: track.id,
+							elementId: element.id,
+							displayedStartTime,
+							zoomLevel,
+							elementLeft: left,
+							elementWidth: width,
+						})}
+						dragState={keyframeDragState}
+						displayedStartTime={displayedStartTime}
+						elementLeft={left}
+						onKeyframeMouseDown={handleKeyframeMouseDown}
+						onKeyframeClick={handleKeyframeClick}
+						getVisualOffsetPx={getVisualOffsetPx}
 					/>
-				</ContextMenuContent>
-			</ContextMenu>
-		</PixelsPerSecondContext.Provider>
+				)
+			}
+			expandedLanes={
+				rows.length > 0 && (
+					<ExpandedKeyframeLanes
+						rows={rows}
+						keyframes={keyframes}
+						trackId={track.id}
+						elementId={element.id}
+						displayedStartTime={displayedStartTime}
+						zoomLevel={zoomLevel}
+						elementLeft={left}
+						keyframeDragState={keyframeDragState}
+						onKeyframeMouseDown={handleKeyframeMouseDown}
+						onKeyframeClick={handleKeyframeClick}
+						getVisualOffsetPx={getVisualOffsetPx}
+						containerRef={containerRef}
+						onLaneMouseDown={handleExpandedAreaMouseDown}
+						onLaneClick={handleExpandedAreaClick}
+						selectionBox={selectionBox}
+						isBoxSelecting={isBoxSelecting}
+					/>
+				)
+			}
+		/>
 	);
 }
 
@@ -519,6 +350,8 @@ function ElementInner({
 	isExpanded,
 	baseTrackHeight,
 	expandedContent,
+	mediaAsset,
+	place,
 	onElementClick,
 	onElementMouseDown,
 	onResizeStart,
@@ -531,23 +364,17 @@ function ElementInner({
 	isExpanded: boolean;
 	baseTrackHeight: number;
 	expandedContent: React.ReactNode;
-	onElementClick: (params: {
-		event: React.MouseEvent;
-		element: TimelineElementType;
-	}) => void;
-	onElementMouseDown: (params: {
-		event: React.MouseEvent;
-		element: TimelineElementType;
-	}) => void;
-	onResizeStart: (params: {
-		event: React.MouseEvent;
-		element: TimelineElementType;
-		track: TimelineTrack;
-		side: "left" | "right";
-	}) => void;
+	mediaAsset: MediaAsset | null;
+	place: ClipPlace;
+	onElementClick: ClipHandlers["onElementClick"];
+	onElementMouseDown: ClipHandlers["onElementMouseDown"];
+	onResizeStart: ClipHandlers["onResizeStart"];
 	isDropTarget?: boolean;
 }) {
 	const visibleElement = displayElement ?? element;
+	const color = labelColor(visibleElement.colorLabel);
+	// Pictures fill their clip, so there the colour is a strip along the bottom.
+	const hasPicture = track.type === "video";
 	const isReducedOpacity =
 		(canElementBeHidden(visibleElement) && visibleElement.hidden) ||
 		isDropTarget;
@@ -560,27 +387,33 @@ function ElementInner({
 			}}
 		>
 			<div
-				className="absolute inset-0 rounded-sm"
+				className="absolute inset-0 rounded-[9px]"
 				style={
 					isSelected
 						? {
-								boxShadow: `0 0 0 ${ELEMENT_RING_WIDTH_PX}px var(--primary)`,
+								boxShadow: `0 0 0 ${ELEMENT_RING_WIDTH_PX}px var(--ink), 0 0 0 ${ELEMENT_RING_WIDTH_PX + 1}px var(--background)`,
 							}
 						: undefined
 				}
 			>
 				<div
 					className={cn(
-						"absolute inset-0 overflow-hidden rounded-sm",
+						"absolute inset-0 overflow-hidden rounded-[9px]",
 						isExpanded && "bg-background",
 					)}
 				>
 					<button
 						type="button"
 						tabIndex={-1}
-						className="absolute inset-0 size-full flex flex-col"
-						onClick={(event) => onElementClick({ event, element })}
-						onMouseDown={(event) => onElementMouseDown({ event, element })}
+						className={cn(
+							"absolute inset-0 size-full flex flex-col",
+							hasFootage(element)
+								? "[[data-trim]_&]:[cursor:var(--trim-cursor)]"
+								: "[[data-trim=slide]_&]:[cursor:var(--trim-cursor)]",
+						)}
+						onClick={(event) => onElementClick({ event, element, track })}
+						onMouseDown={(event) => onElementMouseDown({ event, element, track })}
+						onDoubleClick={mediaAsset?.nested ? () => invokeAction("open-compound") : undefined}
 					>
 						<div
 							className={cn(
@@ -592,12 +425,18 @@ function ElementInner({
 								}),
 								isReducedOpacity && "opacity-50",
 							)}
-							style={{ height: `${baseTrackHeight}px` }}
+							style={{ height: `${baseTrackHeight}px`, background: hasPicture ? undefined : color }}
 						>
 							<div className="flex flex-1 min-h-0 h-full items-center overflow-hidden">
-								<ElementContent element={visibleElement} track={track} />
+								<ClipContent element={visibleElement} track={track} mediaAsset={mediaAsset} place={place} />
 							</div>
 						</div>
+						{hasPicture && color && (
+							<span
+								className="pointer-events-none absolute inset-x-0"
+								style={{ top: `${baseTrackHeight - LABEL_STRIP_PX}px`, height: `${LABEL_STRIP_PX}px`, backgroundColor: color }}
+							/>
+						)}
 						{expandedContent}
 					</button>
 				</div>
@@ -632,12 +471,7 @@ function ResizeHandle({
 	side: "left" | "right";
 	element: TimelineElementType;
 	track: TimelineTrack;
-	onResizeStart: (params: {
-		event: React.MouseEvent;
-		element: TimelineElementType;
-		track: TimelineTrack;
-		side: "left" | "right";
-	}) => void;
+	onResizeStart: ClipHandlers["onResizeStart"];
 }) {
 	const isLeft = side === "left";
 	return (
@@ -646,7 +480,12 @@ function ResizeHandle({
 			className={cn(
 				"absolute top-0 bottom-0 w-2",
 				isLeft ? "-left-1 cursor-w-resize" : "-right-1 cursor-e-resize",
+				// With Alt, an edge that touches another clip moves the cut between them.
+				"[[data-trim]_&]:data-on-cut:cursor-col-resize",
 			)}
+			onMouseEnter={({ currentTarget }) => {
+				currentTarget.toggleAttribute("data-on-cut", touchingAt({ track, element, side }) !== null);
+			}}
 			onMouseDown={(event) => onResizeStart({ event, element, track, side })}
 			onClick={(event) => event.stopPropagation()}
 			aria-label={`${isLeft ? "Left" : "Right"} resize handle`}
@@ -893,406 +732,5 @@ function ExpandedKeyframeLanes({
 			})}
 			{selectionBox && <SelectionBox bounds={selectionBox.bounds} />}
 		</div>
-	);
-}
-
-interface ElementContentProps {
-	element: TimelineElementType;
-	track: TimelineTrack;
-}
-
-function TextElementContent({
-	element,
-}: {
-	element: Extract<TimelineElementType, { type: "text" }>;
-}) {
-	return (
-		<div className="flex size-full items-center justify-start pl-2">
-			<span className="truncate text-xs text-white">
-				{typeof element.params.content === "string" ? element.params.content : ""}
-			</span>
-		</div>
-	);
-}
-
-function EffectElementContent({
-	element,
-}: {
-	element: Extract<TimelineElementType, { type: "effect" }>;
-}) {
-	return (
-		<div className="flex size-full items-center justify-start gap-1 pl-2">
-			<HugeiconsIcon
-				icon={MagicWand05Icon}
-				className="size-4 shrink-0 text-white"
-			/>
-			<span className="truncate text-xs text-white">{element.name}</span>
-		</div>
-	);
-}
-
-function StickerElementContent({
-	element,
-}: {
-	element: Extract<TimelineElementType, { type: "sticker" }>;
-}) {
-	return (
-		<div className="flex size-full items-center gap-2 pl-2">
-			<Image
-				src={resolveStickerId({
-					stickerId: element.stickerId,
-					options: { width: 20, height: 20 },
-				})}
-				alt={element.name}
-				className="size-4 shrink-0"
-				width={20}
-				height={20}
-				unoptimized
-			/>
-			<span className="truncate text-xs text-white">{element.name}</span>
-		</div>
-	);
-}
-
-function GraphicElementContent({
-	element,
-}: {
-	element: Extract<TimelineElementType, { type: "graphic" }>;
-}) {
-	return (
-		<div className="flex size-full items-center gap-2 pl-2">
-			<Image
-				src={buildGraphicPreviewUrl({
-					definitionId: element.definitionId,
-					params: element.params,
-					size: 20,
-				})}
-				alt={element.name}
-				className="size-4 shrink-0"
-				width={20}
-				height={20}
-				unoptimized
-			/>
-			<span className="truncate text-xs text-white">{element.name}</span>
-		</div>
-	);
-}
-
-function AudioElementContent({
-	element,
-	trackId,
-}: {
-	element: AudioElement;
-	trackId: string;
-}) {
-	const pixelsPerSecond = useContext(PixelsPerSecondContext);
-	if (pixelsPerSecond === null) {
-		throw new Error(
-			"AudioElementContent must be rendered inside PixelsPerSecondContext.Provider",
-		);
-	}
-	const mediaAssets = useEditor((e) => e.media.getAssets());
-	const mediaAsset =
-		element.sourceType === "upload"
-			? (mediaAssets.find((asset) => asset.id === element.mediaId) ?? null)
-			: null;
-
-	const audioBuffer =
-		element.sourceType === "library" ? element.buffer : undefined;
-	const audioUrl =
-		element.sourceType === "library" ? element.sourceUrl : mediaAsset?.url;
-	const sourceFile =
-		element.sourceType === "upload" ? mediaAsset?.file : undefined;
-	const sourceKey =
-		element.sourceType === "upload"
-			? buildWaveformSourceKey({ kind: "media", id: element.mediaId })
-			: buildWaveformSourceKey({ kind: "library", id: element.sourceUrl });
-	const mediaLabel = mediaAsset?.name ?? element.name;
-	const gainSamples = useMemo(
-		() =>
-			buildWaveformGainSamples({
-				element,
-				count: WAVEFORM_GAIN_SAMPLE_COUNT,
-			}),
-		[element],
-	);
-	if (audioBuffer || audioUrl || sourceFile) {
-		return (
-			<div className="group/audio relative size-full">
-				<MediaElementHeader name={mediaLabel} hasFade={false} />
-				<div className="absolute inset-x-0 top-5 bottom-0 overflow-hidden">
-					<AudioWaveform
-						sourceKey={sourceKey}
-						sourceFile={sourceFile}
-						audioBuffer={audioBuffer}
-						audioUrl={audioUrl}
-						gainSamples={gainSamples}
-						pixelsPerSecond={pixelsPerSecond}
-						clipDurationSec={element.duration / TICKS_PER_SECOND}
-						retime={element.retime}
-						sourceStartSec={element.trimStart / TICKS_PER_SECOND}
-						color={TIMELINE_TRACK_THEME.audio.waveformColor}
-					/>
-					<AudioVolumeLine element={element} trackId={trackId} />
-				</div>
-			</div>
-		);
-	}
-
-	return (
-		<div className="group/audio relative size-full">
-			<div className="flex size-full items-center pl-2">
-				<span className="text-foreground/80 truncate text-xs">
-					{element.name}
-				</span>
-			</div>
-			<AudioVolumeLine element={element} trackId={trackId} />
-		</div>
-	);
-}
-
-function EffectsButton({
-	element,
-	track,
-}: {
-	element: VideoElement | ImageElement;
-	track: TimelineTrack;
-}) {
-	const editor = useEditor();
-	const setActiveTab = usePropertiesStore((s) => s.setActiveTab);
-
-	const handleClick = (event: React.MouseEvent) => {
-		event.stopPropagation();
-		editor.selection.setSelectedElements({
-			elements: [{ trackId: track.id, elementId: element.id }],
-		});
-		setActiveTab({ elementType: element.type, tabId: "effects" });
-	};
-
-	return (
-		<button
-			type="button"
-			className="flex shrink-0 justify-center text-white cursor-pointer"
-			onMouseDown={(event) => event.stopPropagation()}
-			onClick={handleClick}
-		>
-			<HugeiconsIcon icon={MagicWand05Icon} size={12} />
-		</button>
-	);
-}
-
-function TiledMediaContent({
-	element,
-	track,
-}: {
-	element: VideoElement | ImageElement;
-	track: TimelineTrack;
-}) {
-	const mediaAssets = useEditor((e) => e.media.getAssets());
-
-	const mediaAsset = mediaAssets.find((asset) => asset.id === element.mediaId);
-	const imageUrl =
-		element.type === "video"
-			? mediaAsset?.thumbnailUrl
-			: (mediaAsset?.thumbnailUrl ?? mediaAsset?.url);
-
-	if (!imageUrl) {
-		return (
-			<span className="text-foreground/80 truncate text-xs">
-				{element.name}
-			</span>
-		);
-	}
-
-	const trackHeight = getTrackHeight({ type: track.type });
-	const tileWidth = trackHeight * THUMBNAIL_ASPECT_RATIO;
-
-	return (
-		<>
-			<div
-				className="absolute inset-0"
-				style={{
-					backgroundColor: "var(--muted)",
-					backgroundImage: `url(${imageUrl})`,
-					backgroundRepeat: "repeat-x",
-					backgroundSize: `${tileWidth}px ${trackHeight}px`,
-					backgroundPosition: "left center",
-					pointerEvents: "none",
-				}}
-			/>
-			<MediaElementHeader
-				name={mediaAsset?.name}
-				leading={
-					hasElementEffects({ element }) ? (
-						<EffectsButton element={element} track={track} />
-					) : null
-				}
-				hasFade={true}
-			/>
-		</>
-	);
-}
-
-function MediaElementHeader({
-	name,
-	leading,
-	hasFade,
-}: {
-	name?: string | null;
-	leading?: ReactNode;
-	hasFade?: boolean;
-}) {
-	if (!name && !leading) {
-		return null;
-	}
-
-	return (
-		<div
-			className={cn(
-				"absolute top-0 left-0 flex h-5 w-full bg-linear-to-b pt-1",
-				hasFade && "from-black/30 to-transparent",
-			)}
-		>
-			{leading && <div className="pl-1">{leading}</div>}
-			{name && (
-				<span className="truncate px-1.5 text-[0.6rem] leading-tight text-white/75">
-					{name}
-				</span>
-			)}
-		</div>
-	);
-}
-
-function ElementContent({ element, track }: ElementContentProps) {
-	switch (element.type) {
-		case "text":
-			return <TextElementContent element={element} />;
-		case "effect":
-			return <EffectElementContent element={element} />;
-		case "sticker":
-			return <StickerElementContent element={element} />;
-		case "graphic":
-			return <GraphicElementContent element={element} />;
-		case "audio":
-			return <AudioElementContent element={element} trackId={track.id} />;
-		case "video":
-		case "image":
-			return <TiledMediaContent element={element} track={track} />;
-	}
-}
-
-function CopyMenuItem() {
-	return (
-		<ActionMenuItem
-			action="copy-selected"
-			icon={<HugeiconsIcon icon={Copy01Icon} />}
-		>
-			Copy
-		</ActionMenuItem>
-	);
-}
-
-function MuteMenuItem({
-	isMultipleSelected,
-	isCurrentElementSelected,
-	isMuted,
-}: {
-	isMultipleSelected: boolean;
-	isCurrentElementSelected: boolean;
-	isMuted: boolean;
-}) {
-	const getIcon = () => {
-		if (isMultipleSelected && isCurrentElementSelected) {
-			return <HugeiconsIcon icon={VolumeMute02Icon} />;
-		}
-		return isMuted ? (
-			<HugeiconsIcon icon={VolumeOffIcon} />
-		) : (
-			<HugeiconsIcon icon={VolumeHighIcon} />
-		);
-	};
-
-	return (
-		<ActionMenuItem action="toggle-elements-muted-selected" icon={getIcon()}>
-			{isMuted ? "Unmute" : "Mute"}
-		</ActionMenuItem>
-	);
-}
-
-function VisibilityMenuItem({
-	element,
-	isMultipleSelected,
-	isCurrentElementSelected,
-}: {
-	element: TimelineElementType;
-	isMultipleSelected: boolean;
-	isCurrentElementSelected: boolean;
-}) {
-	const isHidden = canElementBeHidden(element) && element.hidden;
-
-	const getIcon = () => {
-		if (isMultipleSelected && isCurrentElementSelected) {
-			return <HugeiconsIcon icon={ViewOffSlashIcon} />;
-		}
-		return isHidden ? (
-			<HugeiconsIcon icon={ViewIcon} />
-		) : (
-			<HugeiconsIcon icon={ViewOffSlashIcon} />
-		);
-	};
-
-	return (
-		<ActionMenuItem
-			action="toggle-elements-visibility-selected"
-			icon={getIcon()}
-		>
-			{isHidden ? "Show" : "Hide"}
-		</ActionMenuItem>
-	);
-}
-
-function DeleteMenuItem({
-	isMultipleSelected,
-	isCurrentElementSelected,
-	elementType,
-	selectedCount,
-}: {
-	isMultipleSelected: boolean;
-	isCurrentElementSelected: boolean;
-	elementType: TimelineElementType["type"];
-	selectedCount: number;
-}) {
-	return (
-		<ActionMenuItem
-			action="delete-selected"
-			variant="destructive"
-			icon={<HugeiconsIcon icon={Delete02Icon} />}
-		>
-			{isMultipleSelected && isCurrentElementSelected
-				? `Delete ${selectedCount} elements`
-				: `Delete ${elementType === "text" ? "text" : "clip"}`}
-		</ActionMenuItem>
-	);
-}
-
-function ActionMenuItem({
-	action,
-	children,
-	...props
-}: Omit<ComponentProps<typeof ContextMenuItem>, "onClick" | "textRight"> & {
-	action: TActionWithOptionalArgs;
-	children: ReactNode;
-}) {
-	return (
-		<ContextMenuItem
-			onClick={(event: React.MouseEvent) => {
-				event.stopPropagation();
-				invokeAction(action);
-			}}
-			textRight={getDisplayShortcut({ action })}
-			{...props}
-		>
-			{children}
-		</ContextMenuItem>
 	);
 }

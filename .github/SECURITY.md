@@ -1,28 +1,15 @@
-# Security Policy
+# Security policy
 
-## Supported Versions
+## Reporting a vulnerability
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 1.x.x   | :white_check_mark: |
+Please report security problems **privately**: open the repository's **Security** tab and choose **Report a vulnerability**. Please don't use public issues for them.
 
-## Reporting a Vulnerability
+Useful to include: what you found, steps to reproduce, and what an attacker could do with it.
 
-We take security vulnerabilities seriously. If you discover a security vulnerability within OpenCut, please send an email to security@opencut.app. All security vulnerabilities will be promptly addressed.
+## What matters most here
 
-Please do not report security vulnerabilities through public GitHub issues.
+AS: TIMELINE is a local app with an agent interface. The areas we care about most:
 
-### What to include in your report
-
-- Description of the vulnerability
-- Steps to reproduce
-- Potential impact
-- Any suggested fixes
-
-### Response timeline
-
-- We will acknowledge receipt within 48 hours
-- We will provide a detailed response within 5 business days
-- We will keep you updated on our progress
-
-Thank you for helping keep OpenCut secure!
+- The agent bridge (`shell/src/agent-host.mjs`, `shell/agent/`): anything that lets a page, another local program or an agent do more than the app's switch and path checks allow.
+- File import/export path checks (`shell/src/media-paths.mjs`).
+- Anything that makes the app contact the network beyond what the README lists.

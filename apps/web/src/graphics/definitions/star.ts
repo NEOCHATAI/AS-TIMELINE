@@ -1,6 +1,11 @@
 import type { ParamDefinition } from "@/params";
 import { applyAlignedStroke } from "../stroke";
-import { STROKE_ALIGN_PARAM, type GraphicStrokeAlign } from "./shared";
+import {
+	fillStyle,
+	gradientParams,
+	STROKE_ALIGN_PARAM,
+	type GraphicStrokeAlign,
+} from "./shared";
 import type { GraphicDefinition } from "../types";
 
 interface StarParams {
@@ -64,9 +69,8 @@ export const starGraphicDefinition: GraphicDefinition = {
 	id: "star",
 	name: "Star",
 	keywords: ["star", "sparkle", "burst"],
-	params: STAR_PARAMS,
+	params: [...STAR_PARAMS, ...gradientParams()],
 	render({ ctx, params, width, height }) {
-		const fill = String(params.fill ?? "#ffffff");
 		const stroke = String(params.stroke ?? "#000000");
 		const strokeWidth = Math.max(0, Number(params.strokeWidth ?? 0));
 		const strokeAlign = (params.strokeAlign ?? "center") as GraphicStrokeAlign;
@@ -93,8 +97,8 @@ export const starGraphicDefinition: GraphicDefinition = {
 			}
 		}
 		path.closePath();
-		ctx.fillStyle = fill;
-		ctx.fill(path);
+		ctx.fillStyle = fillStyle({ ctx, params, width, height });
+		if (params.fillEnabled !== false) ctx.fill(path);
 
 		if (strokeWidth > 0) {
 			applyAlignedStroke({

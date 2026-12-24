@@ -1,16 +1,12 @@
-import type { SceneTracks } from "@/timeline";
+import type { SceneTracks, TrackType } from "@/timeline";
 import { getTrackTypeForElementType } from "@/timeline/placement/compatibility";
 import { canPlaceTimeSpansOnTrack } from "@/timeline/placement/overlap";
-import type {
-	GroupMoveResult,
-	MoveGroup,
-	PlannedElementMove,
-	PlannedTrackCreation,
-} from "./types";
+import type { GroupMember, GroupMoveResult, MoveGroup } from "./types";
 import {
 	getDisplayTracks,
 	getTrackPlacementByDisplayIndex,
 	getTrackPlacementById,
+	type TrackPlacement,
 } from "./track-placement";
 import {
 	addMediaTime,
@@ -28,175 +24,183 @@ type GroupMoveTarget =
 	| {
 			kind: "newTracks";
 			anchorInsertIndex: number;
-			newTrackIds: string[];
 	  };
 
+/** The clips of a group that are on one track. They stay together, wherever they go. */
+interface Lane {
+	trackId: string;
+	trackType: TrackType;
+	displayIndex: number;
+	members: GroupMember[];
+}
+
+/**
+ * Where the clips of a group go when one of them, the anchor, is dropped.
+ * Clips on the same kind of track as the anchor move up and down with it; the
+ * others, like the sound of a video, only move in time. Whatever finds no room
+ * gets a new track. Null when the anchor itself can't be there.
+ */
 export function resolveGroupMove({
 	group,
 	tracks,
 	anchorStartTime,
 	target,
-}: {
-	group: MoveGroup;
-	tracks: SceneTracks;
-	anchorStartTime: MediaTime;
-	target: GroupMoveTarget;
-}): GroupMoveResult | null {
-	if (target.kind === "newTracks") {
-		return resolveNewTrackMove({
-			group,
-			tracks,
-			anchorStartTime,
-			anchorInsertIndex: target.anchorInsertIndex,
-			newTrackIds: target.newTrackIds,
-		});
-	}
-
-	return resolveExistingTrackMove({
-		group,
-		tracks,
-		anchorStartTime,
-		anchorTargetTrackId: target.anchorTargetTrackId,
-	});
-}
-
-function resolveExistingTrackMove({
-	group,
-	tracks,
-	anchorStartTime,
-	anchorTargetTrackId,
-}: {
-	group: MoveGroup;
-	tracks: SceneTracks;
-	anchorStartTime: MediaTime;
-	anchorTargetTrackId: string;
-}): GroupMoveResult | null {
-	const anchorTargetPlacement = getTrackPlacementById({
-		tracks,
-		trackId: anchorTargetTrackId,
-	});
-	if (!anchorTargetPlacement) {
-		return null;
-	}
-
-	const targetTrackIdsByElementId = resolveExistingTrackIdsByElementId({
-		group,
-		tracks,
-		anchorTargetDisplayIndex: anchorTargetPlacement.displayIndex,
-	});
-	if (!targetTrackIdsByElementId) {
-		return null;
-	}
-
-	const clampedAnchorStartTime = clampAnchorStartTime({
-		group,
-		tracks,
-		anchorStartTime,
-		targetTrackIdsByElementId,
-	});
-
-	const moves = group.members.map((member) => ({
-		sourceTrackId: member.trackId,
-		targetTrackId:
-			targetTrackIdsByElementId.get(member.elementId) ?? member.trackId,
-		elementId: member.elementId,
-		newStartTime: addMediaTime({
-			a: clampedAnchorStartTime,
-			b: member.timeOffset,
-		}),
-	}));
-
-	if (!canApplyMovesToExistingTracks({ tracks, moves })) {
-		return null;
-	}
-
-	return {
-		moves,
-		createTracks: [],
-		targetSelection: moves.map(({ elementId, targetTrackId }) => ({
-			trackId: targetTrackId,
-			elementId,
-		})),
-	};
-}
-
-function resolveNewTrackMove({
-	group,
-	tracks,
-	anchorStartTime,
-	anchorInsertIndex,
 	newTrackIds,
 }: {
 	group: MoveGroup;
 	tracks: SceneTracks;
 	anchorStartTime: MediaTime;
-	anchorInsertIndex: number;
-	newTrackIds: string[];
+	target: GroupMoveTarget;
+	/** One for every clip is always enough. */
+	newTrackIds: readonly string[];
 }): GroupMoveResult | null {
-	const sortedMembers = [...group.members].sort(
-		(leftMember, rightMember) =>
-			leftMember.displayIndex - rightMember.displayIndex,
-	);
-	const anchorMemberIndex = sortedMembers.findIndex(
-		(member) => member.elementId === group.anchor.elementId,
-	);
-	if (anchorMemberIndex < 0 || newTrackIds.length < sortedMembers.length) {
+	const lanes = buildLanes({ group });
+	const anchorLane = lanes.find((lane) => lane.trackId === group.anchor.trackId);
+	if (!anchorLane || newTrackIds.length < lanes.length) {
 		return null;
 	}
 
-	const hasAudioMember = sortedMembers.some(
-		(member) => member.trackSection === "audio",
-	);
-	const hasNonAudioMember = sortedMembers.some(
-		(member) => member.trackSection !== "audio",
-	);
-	if (hasAudioMember && hasNonAudioMember) {
+	const homes =
+		target.kind === "existingTrack"
+			? findHomes({ lanes, anchorLane, tracks, anchorTargetTrackId: target.anchorTargetTrackId })
+			: ownTracksOfOthers({ lanes, anchorLane });
+	if (!homes) {
 		return null;
 	}
 
-	const clampedAnchorStartTime = clampAnchorStartTime({
-		group,
-		tracks,
-		anchorStartTime,
-		targetTrackIdsByElementId: new Map(),
-	});
-	const blockStartIndex = hasAudioMember
-		? clampAudioInsertIndex({
-				tracks,
-				insertIndex: anchorInsertIndex - anchorMemberIndex,
-			})
-		: Math.max(
-				0,
-				Math.min(anchorInsertIndex - anchorMemberIndex, tracks.overlay.length),
-			);
+	const startTime = clampAnchorStartTime({ group, lanes, homes, tracks, anchorStartTime });
+	const movingElementIds = new Set(group.members.map((member) => member.elementId));
+	const displayTracks = getDisplayTracks({ tracks });
+	// New tracks by the place in the list they go in front of.
+	const newTracks: { lane: Lane; before: number }[] = [];
 
-	const createTracks: PlannedTrackCreation[] = sortedMembers.map(
-		(member, memberIndex) => ({
-			id: newTrackIds[memberIndex],
-			type: getTrackTypeForElementType({
-				elementType: member.elementType,
-			}),
-			index: blockStartIndex + memberIndex,
-		}),
+	if (target.kind === "newTracks") {
+		const block = lanes.filter((lane) => !homes.has(lane));
+		const first = target.anchorInsertIndex - block.indexOf(anchorLane);
+		const before =
+			anchorLane.trackType === "audio"
+				? clampAudioInsertIndex({ tracks, insertIndex: first })
+				: Math.max(0, Math.min(first, tracks.overlay.length));
+		newTracks.push(...block.map((lane) => ({ lane, before })));
+	}
+	for (const [lane, trackId] of homes) {
+		const home = displayTracks.findIndex((track) => track.id === trackId);
+		if (home >= 0 && hasRoom({ lane, track: displayTracks[home], startTime, movingElementIds })) {
+			continue;
+		}
+		if (lane === anchorLane) {
+			return null;
+		}
+		homes.delete(lane);
+		// Sound goes under the track it had to leave, everything else on top of it.
+		newTracks.push({ lane, before: lane.trackType === "audio" ? home + 1 : Math.min(home, tracks.overlay.length) });
+	}
+
+	const newIds = new Map(newTracks.map(({ lane }) => [lane, newTrackIds[lanes.indexOf(lane)]]));
+	const moves = lanes.flatMap((lane) =>
+		lane.members.map((member) => ({
+			sourceTrackId: member.trackId,
+			targetTrackId: homes.get(lane) ?? newIds.get(lane) ?? member.trackId,
+			elementId: member.elementId,
+			newStartTime: addMediaTime({ a: startTime, b: member.timeOffset }),
+		})),
 	);
-	const moves = sortedMembers.map((member, memberIndex) => ({
-		sourceTrackId: member.trackId,
-		targetTrackId: newTrackIds[memberIndex],
-		elementId: member.elementId,
-		newStartTime: addMediaTime({
-			a: clampedAnchorStartTime,
-			b: member.timeOffset,
-		}),
-	}));
 
 	return {
 		moves,
-		createTracks,
+		createTracks: newTracks
+			.toSorted((a, b) => a.before - b.before || a.lane.displayIndex - b.lane.displayIndex)
+			// Each one that is put in moves the rest down.
+			.map(({ lane, before }, added) => ({
+				id: newTrackIds[lanes.indexOf(lane)],
+				type: lane.trackType,
+				index: before + added,
+			})),
 		targetSelection: moves.map(({ elementId, targetTrackId }) => ({
 			trackId: targetTrackId,
 			elementId,
 		})),
 	};
+}
+
+function buildLanes({ group }: { group: MoveGroup }): Lane[] {
+	const lanes = new Map<string, Lane>();
+	for (const member of group.members) {
+		const lane = lanes.get(member.trackId);
+		if (lane) {
+			lane.members.push(member);
+			continue;
+		}
+		lanes.set(member.trackId, {
+			trackId: member.trackId,
+			trackType: getTrackTypeForElementType({ elementType: member.elementType }),
+			displayIndex: member.displayIndex,
+			members: [member],
+		});
+	}
+	return [...lanes.values()].sort((a, b) => a.displayIndex - b.displayIndex);
+}
+
+function ownTracksOfOthers({ lanes, anchorLane }: { lanes: Lane[]; anchorLane: Lane }): Map<Lane, string> {
+	return new Map(lanes.flatMap((lane) => (lane.trackType === anchorLane.trackType ? [] : [[lane, lane.trackId] as const])));
+}
+
+/** The track for each lane when the anchor goes to one that exists, or null when there are not enough. */
+function findHomes({
+	lanes,
+	anchorLane,
+	tracks,
+	anchorTargetTrackId,
+}: {
+	lanes: Lane[];
+	anchorLane: Lane;
+	tracks: SceneTracks;
+	anchorTargetTrackId: string;
+}): Map<Lane, string> | null {
+	if (anchorTargetTrackId === anchorLane.trackId) {
+		return new Map(lanes.map((lane) => [lane, lane.trackId]));
+	}
+	const target = getTrackPlacementById({ tracks, trackId: anchorTargetTrackId });
+	if (!target) {
+		return null;
+	}
+
+	const homes = ownTracksOfOthers({ lanes, anchorLane }).set(anchorLane, target.trackId);
+	const together = lanes.filter((lane) => lane.trackType === anchorLane.trackType);
+	const anchorIndex = together.indexOf(anchorLane);
+	const spread = (others: Lane[], step: -1 | 1): boolean => {
+		let from = target.displayIndex;
+		for (const lane of others) {
+			const home = findTrackOfType({ tracks, trackType: lane.trackType, from: from + step, step });
+			if (!home) {
+				return false;
+			}
+			homes.set(lane, home.trackId);
+			from = home.displayIndex;
+		}
+		return true;
+	};
+	const hasTracks = spread(together.slice(0, anchorIndex).reverse(), -1) && spread(together.slice(anchorIndex + 1), 1);
+	return hasTracks ? homes : null;
+}
+
+function findTrackOfType({
+	tracks,
+	trackType,
+	from,
+	step,
+}: {
+	tracks: SceneTracks;
+	trackType: TrackType;
+	from: number;
+	step: -1 | 1;
+}): TrackPlacement | null {
+	for (let displayIndex = from; ; displayIndex += step) {
+		const placement = getTrackPlacementByDisplayIndex({ tracks, displayIndex });
+		if (!placement || placement.trackType === trackType) {
+			return placement;
+		}
+	}
 }
 
 function clampAudioInsertIndex({
@@ -213,285 +217,69 @@ function clampAudioInsertIndex({
 	);
 }
 
-function resolveExistingTrackIdsByElementId({
-	group,
-	tracks,
-	anchorTargetDisplayIndex,
-}: {
-	group: MoveGroup;
-	tracks: SceneTracks;
-	anchorTargetDisplayIndex: number;
-}): Map<string, string> | null {
-	const sortedMembers = [...group.members].sort(
-		(leftMember, rightMember) =>
-			leftMember.displayIndex - rightMember.displayIndex,
-	);
-	const anchorMemberIndex = sortedMembers.findIndex(
-		(member) => member.elementId === group.anchor.elementId,
-	);
-	if (anchorMemberIndex < 0) {
-		return null;
-	}
-
-	const targetTrackIdsByElementId = new Map<string, string>();
-	const usedTrackIds = new Set<string>();
-	const anchorPlacement = getTrackPlacementByDisplayIndex({
-		tracks,
-		displayIndex: anchorTargetDisplayIndex,
-	});
-	if (!anchorPlacement) {
-		return null;
-	}
-
-	targetTrackIdsByElementId.set(
-		group.anchor.elementId,
-		anchorPlacement.trackId,
-	);
-	usedTrackIds.add(anchorPlacement.trackId);
-
-	let upperBoundaryIndex = anchorTargetDisplayIndex;
-	for (
-		let memberIndex = anchorMemberIndex - 1;
-		memberIndex >= 0;
-		memberIndex -= 1
-	) {
-		const member = sortedMembers[memberIndex];
-		const targetPlacement = findCompatibleTrackPlacement({
-			tracks,
-			requiredTrackType: getTrackTypeForElementType({
-				elementType: member.elementType,
-			}),
-			startDisplayIndex: upperBoundaryIndex - 1,
-			step: -1,
-			usedTrackIds,
-		});
-		if (!targetPlacement) {
-			return null;
-		}
-
-		targetTrackIdsByElementId.set(member.elementId, targetPlacement.trackId);
-		usedTrackIds.add(targetPlacement.trackId);
-		upperBoundaryIndex = targetPlacement.displayIndex;
-	}
-
-	let lowerBoundaryIndex = anchorTargetDisplayIndex;
-	for (
-		let memberIndex = anchorMemberIndex + 1;
-		memberIndex < sortedMembers.length;
-		memberIndex += 1
-	) {
-		const member = sortedMembers[memberIndex];
-		const targetPlacement = findCompatibleTrackPlacement({
-			tracks,
-			requiredTrackType: getTrackTypeForElementType({
-				elementType: member.elementType,
-			}),
-			startDisplayIndex: lowerBoundaryIndex + 1,
-			step: 1,
-			usedTrackIds,
-		});
-		if (!targetPlacement) {
-			return null;
-		}
-
-		targetTrackIdsByElementId.set(member.elementId, targetPlacement.trackId);
-		usedTrackIds.add(targetPlacement.trackId);
-		lowerBoundaryIndex = targetPlacement.displayIndex;
-	}
-
-	return targetTrackIdsByElementId;
-}
-
-function findCompatibleTrackPlacement({
-	tracks,
-	requiredTrackType,
-	startDisplayIndex,
-	step,
-	usedTrackIds,
-}: {
-	tracks: SceneTracks;
-	requiredTrackType: ReturnType<typeof getTrackTypeForElementType>;
-	startDisplayIndex: number;
-	step: -1 | 1;
-	usedTrackIds: Set<string>;
-}) {
-	for (
-		let displayIndex = startDisplayIndex;
-		displayIndex >= 0 &&
-		displayIndex < tracks.overlay.length + 1 + tracks.audio.length;
-		displayIndex += step
-	) {
-		const placement = getTrackPlacementByDisplayIndex({
-			tracks,
-			displayIndex,
-		});
-		if (!placement) {
-			continue;
-		}
-
-		if (
-			placement.trackType === requiredTrackType &&
-			!usedTrackIds.has(placement.trackId)
-		) {
-			return placement;
-		}
-	}
-
-	return null;
-}
-
 function clampAnchorStartTime({
 	group,
+	lanes,
+	homes,
 	tracks,
 	anchorStartTime,
-	targetTrackIdsByElementId,
 }: {
 	group: MoveGroup;
+	lanes: Lane[];
+	homes: ReadonlyMap<Lane, string>;
 	tracks: SceneTracks;
 	anchorStartTime: MediaTime;
-	targetTrackIdsByElementId: Map<string, string>;
 }): MediaTime {
-	const minimumAnchorStartTime = group.members.reduce(
-		(minimumStartTime, member) =>
-			member.timeOffset < ZERO_MEDIA_TIME
-				? maxMediaTime({
-						a: minimumStartTime,
-						b: subMediaTime({
-							a: ZERO_MEDIA_TIME,
-							b: member.timeOffset,
-						}),
-					})
-				: minimumStartTime,
-		ZERO_MEDIA_TIME,
-	);
-	let clampedAnchorStartTime =
-		anchorStartTime < minimumAnchorStartTime
-			? minimumAnchorStartTime
-			: anchorStartTime;
+	const startingAtZero = (members: readonly GroupMember[]): MediaTime =>
+		members.reduce<MediaTime>(
+			(latest, { timeOffset }) => maxMediaTime({ a: latest, b: subMediaTime({ a: ZERO_MEDIA_TIME, b: timeOffset }) }),
+			ZERO_MEDIA_TIME,
+		);
+	const minimumAnchorStartTime = startingAtZero(group.members);
+	const clampedAnchorStartTime = maxMediaTime({ a: anchorStartTime, b: minimumAnchorStartTime });
 
-	const memberOnMainTrack = group.members.find(
-		(member) =>
-			targetTrackIdsByElementId.get(member.elementId) === tracks.main.id,
-	);
-	if (!memberOnMainTrack) {
+	const laneOnMainTrack = lanes.find((lane) => homes.get(lane) === tracks.main.id);
+	if (!laneOnMainTrack) {
 		return clampedAnchorStartTime;
 	}
 
-	const movingElementIds = new Set(
-		group.members.map((member) => member.elementId),
+	// The main track always starts at the beginning, so its first clip does too.
+	const firstOffset = laneOnMainTrack.members.reduce(
+		(first, { timeOffset }) => (timeOffset < first ? timeOffset : first),
+		laneOnMainTrack.members[0].timeOffset,
 	);
-	const requestedMainStartTime = addMediaTime({
-		a: clampedAnchorStartTime,
-		b: memberOnMainTrack.timeOffset,
-	});
-	const earliestStationaryMainStartTime = tracks.main.elements
-		.filter((element) => !movingElementIds.has(element.id))
-		.reduce<MediaTime | null>((earliestStartTime, element) => {
-			if (earliestStartTime == null || element.startTime < earliestStartTime) {
-				return element.startTime;
-			}
-
-			return earliestStartTime;
-		}, null);
-	if (
-		earliestStationaryMainStartTime == null ||
-		requestedMainStartTime <= earliestStationaryMainStartTime
-	) {
-		clampedAnchorStartTime = maxMediaTime({
-			a: minimumAnchorStartTime,
-			b: subMediaTime({
-				a: ZERO_MEDIA_TIME,
-				b: memberOnMainTrack.timeOffset,
-			}),
-		});
-	}
-
-	return clampedAnchorStartTime;
-}
-
-function canApplyMovesToExistingTracks({
-	tracks,
-	moves,
-}: {
-	tracks: SceneTracks;
-	moves: PlannedElementMove[];
-}): boolean {
-	const movingElementIds = new Set(moves.map((move) => move.elementId));
-	const sourceElements = new Map(
-		getDisplayTracks({ tracks }).flatMap((track) =>
-			track.elements.map((element) => [element.id, element] as const),
-		),
+	const movingElementIds = new Set(group.members.map((member) => member.elementId));
+	const requestedMainStartTime = addMediaTime({ a: clampedAnchorStartTime, b: firstOffset });
+	const isFirst = tracks.main.elements.every(
+		(element) => movingElementIds.has(element.id) || requestedMainStartTime <= element.startTime,
 	);
-	const movesByTargetTrackId = new Map<string, PlannedElementMove[]>();
-	for (const move of moves) {
-		const targetMoves = movesByTargetTrackId.get(move.targetTrackId) ?? [];
-		targetMoves.push(move);
-		movesByTargetTrackId.set(move.targetTrackId, targetMoves);
-	}
-
-	for (const [targetTrackId, targetMoves] of movesByTargetTrackId) {
-		const targetPlacement = getTrackPlacementById({
-			tracks,
-			trackId: targetTrackId,
-		});
-		if (!targetPlacement) {
-			return false;
-		}
-
-		const targetTrack = getDisplayTracks({ tracks })[
-			targetPlacement.displayIndex
-		];
-		if (!targetTrack) {
-			return false;
-		}
-
-		const timeSpans = targetMoves.map((move) => {
-			const sourceElement = sourceElements.get(move.elementId);
-			return {
-				startTime: move.newStartTime,
-				duration: sourceElement?.duration ?? ZERO_MEDIA_TIME,
-			};
-		});
-		if (hasOverlappingTimeSpans({ timeSpans })) {
-			return false;
-		}
-
-		if (
-			!canPlaceTimeSpansOnTrack({
-				track: {
-					elements: targetTrack.elements.filter(
-						(element) => !movingElementIds.has(element.id),
-					),
-				},
-				timeSpans,
+	return isFirst
+		? maxMediaTime({
+				a: minimumAnchorStartTime,
+				b: subMediaTime({ a: ZERO_MEDIA_TIME, b: firstOffset }),
 			})
-		) {
-			return false;
-		}
-	}
-
-	return true;
+		: clampedAnchorStartTime;
 }
 
-function hasOverlappingTimeSpans({
-	timeSpans,
+function hasRoom({
+	lane,
+	track,
+	startTime,
+	movingElementIds,
 }: {
-	timeSpans: Array<{ startTime: number; duration: number }>;
+	lane: Lane;
+	track: ReturnType<typeof getDisplayTracks>[number];
+	startTime: MediaTime;
+	movingElementIds: ReadonlySet<string>;
 }): boolean {
-	const sortedSpans = [...timeSpans].sort(
-		(leftSpan, rightSpan) => leftSpan.startTime - rightSpan.startTime,
+	return (
+		!track.locked &&
+		canPlaceTimeSpansOnTrack({
+			track: { elements: track.elements.filter((element) => !movingElementIds.has(element.id)) },
+			timeSpans: lane.members.map(({ timeOffset, duration }) => ({
+				startTime: addMediaTime({ a: startTime, b: timeOffset }),
+				duration,
+			})),
+		})
 	);
-
-	for (let spanIndex = 1; spanIndex < sortedSpans.length; spanIndex += 1) {
-		const previousSpan = sortedSpans[spanIndex - 1];
-		const currentSpan = sortedSpans[spanIndex];
-		if (
-			previousSpan.startTime + previousSpan.duration >
-			currentSpan.startTime
-		) {
-			return true;
-		}
-	}
-
-	return false;
 }

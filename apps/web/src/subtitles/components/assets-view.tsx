@@ -1,28 +1,26 @@
 import { Button } from "@/components/ui/button";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@/components/ui/select";
 import { useReducer, useRef, useState } from "react";
 import { extractTimelineAudio } from "@/media/mediabunny";
 import { useEditor } from "@/editor/use-editor";
 import { TRANSCRIPTION_DIAGNOSTICS_SCOPE } from "@/transcription/diagnostics";
 import { DEFAULT_TRANSCRIPTION_SAMPLE_RATE } from "@/transcription/audio";
-import { TRANSCRIPTION_LANGUAGES } from "@/transcription/supported-languages";
 import type {
-	CaptionChunk,
-	TranscriptionLanguage,
 	TranscriptionProgress,
+	TranscriptionSegment,
 } from "@/transcription/types";
 import { transcriptionService } from "@/services/transcription/service";
 import { decodeAudioToFloat32 } from "@/media/audio";
-import { buildCaptionChunks } from "@/transcription/caption";
-import { insertCaptionChunksAsTextTrack } from "@/subtitles/insert";
+import { captionsFromScript } from "@/script-edit/actions";
+import { useScript } from "@/script-edit/components/use-script";
+import { spokenLanguage, useScriptSettings } from "@/script-edit/store";
+import { CaptionStylePicker } from "./caption-styles";
+import { LanguageSelect } from "./language-select";
+import { chunkWords, timedWords } from "@/subtitles/chunks";
+import { insertCaptionChunksAsTextTrack, resolveCaptionLook, type CaptionLook } from "@/subtitles/insert";
 import { parseSubtitleFile } from "@/subtitles/parse";
+import { currentCaptionStyle, hasCaptions, restyleCaptions } from "@/subtitles/restyle";
+import type { SubtitleCue } from "@/subtitles/types";
 import { Spinner } from "@/components/ui/spinner";
 import {
 	Section,
@@ -84,12 +82,22 @@ function processingReducer(
 /* eslint-enable opencut/prefer-object-params */
 
 export function Captions() {
-	const [selectedLanguage, setSelectedLanguage] =
-		useState<TranscriptionLanguage>("auto");
+	// Shared with the script, as it is the same video.
+	const selectedLanguage = useScriptSettings(spokenLanguage);
+	const { words: scriptWords, isUnheard } = useScript();
+	const hasScript = !isUnheard && scriptWords.some(({ isCut, text }) => !isCut && text);
 	const [processing, dispatch] = useReducer(processingReducer, IDLE_STATE);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 	const editor = useEditor();
+	const tracks = useEditor((e) => e.scenes.getActiveScene().tracks);
+	const [look, setLook] = useState<CaptionLook>(() => ({ styleId: currentCaptionStyle(tracks) ?? "clean" }));
+	const areCaptionsShown = hasCaptions(tracks);
+
+	const handleLookChange = (next: CaptionLook) => {
+		setLook(next);
+		restyleCaptions({ editor, look: next });
+	};
 
 	const isProcessing = processing.status === "processing";
 
@@ -104,17 +112,19 @@ export function Captions() {
 				step: `Loading model ${Math.round(progress.progress)}%`,
 			});
 		} else if (progress.status === "transcribing") {
-			dispatch({ type: "update_step", step: "Transcribing..." });
+			dispatch({ type: "update_step", step: `Transcribing ${Math.round(progress.progress)}%` });
 		}
 	};
 
-	const insertCaptions = ({
-		captions,
-	}: {
-		captions: CaptionChunk[];
-	}): boolean => {
-		const trackId = insertCaptionChunksAsTextTrack({ editor, captions });
-		return trackId !== null;
+	const insertCaptions = ({ captions }: { captions: SubtitleCue[] }): boolean => {
+		// A file that brings its own styling (ASS) keeps it until a style is picked.
+		const isStyled = captions.some(({ style }) => style !== undefined);
+		return insertCaptionChunksAsTextTrack({ editor, captions, look: isStyled ? undefined : look }) !== null;
+	};
+
+	const buildCaptions = ({ segments }: { segments: TranscriptionSegment[] }) => {
+		const { maxChars, maxLines } = resolveCaptionLook({ look, canvas: editor.project.getActive().settings.canvasSize });
+		return chunkWords({ words: segments.flatMap(timedWords), maxChars, maxLines });
 	};
 
 	const handleGenerateTranscript = async () => {
@@ -134,14 +144,12 @@ export function Captions() {
 
 			const result = await transcriptionService.transcribe({
 				audioData: samples,
-				language: selectedLanguage === "auto" ? undefined : selectedLanguage,
+				language: selectedLanguage,
 				onProgress: handleProgress,
 			});
 
 			dispatch({ type: "update_step", step: "Generating captions..." });
-			const captionChunks = buildCaptionChunks({ segments: result.segments });
-
-			if (!insertCaptions({ captions: captionChunks })) {
+			if (!insertCaptions({ captions: buildCaptions({ segments: result.segments }) })) {
 				dispatch({ type: "fail", error: "No captions were generated" });
 				return;
 			}
@@ -156,6 +164,15 @@ export function Captions() {
 						? error.message
 						: "An unexpected error occurred",
 			});
+		}
+	};
+
+	const handleUseScript = () => {
+		try {
+			captionsFromScript({ editor, look });
+			dispatch({ type: "succeed", warnings: [] });
+		} catch (error) {
+			dispatch({ type: "fail", error: error instanceof Error ? error.message : "An unexpected error occurred" });
 		}
 	};
 
@@ -221,26 +238,13 @@ export function Captions() {
 		await handleImportFile({ file });
 	};
 
-	const handleLanguageChange = ({ value }: { value: string }) => {
-		if (value === "auto") {
-			setSelectedLanguage("auto");
-			return;
-		}
-
-		const matchedLanguage = TRANSCRIPTION_LANGUAGES.find(
-			(language) => language.code === value,
-		);
-		if (!matchedLanguage) return;
-		setSelectedLanguage(matchedLanguage.code);
-	};
-
 	const error = processing.status === "idle" ? processing.error : null;
 	const warnings = processing.status === "idle" ? processing.warnings : [];
 
 	return (
 		<PanelView
 			title="Captions"
-			contentClassName="px-0 flex flex-col h-full"
+			contentClassName="px-0 flex flex-col"
 			actions={
 				<TooltipProvider>
 					<div className="flex items-center gap-1.5">
@@ -287,31 +291,29 @@ export function Captions() {
 				showBottomBorder={false}
 				className="flex-1"
 			>
-				<SectionContent className="flex flex-col gap-4 h-full pt-1">
+				<SectionContent className="flex flex-col gap-4 pt-1">
 					<SectionFields>
 						<SectionField label="Language">
-							<Select
+							<LanguageSelect
 								value={selectedLanguage}
-								onValueChange={(value) => handleLanguageChange({ value })}
-							>
-								<SelectTrigger>
-									<SelectValue placeholder="Select a language" />
-								</SelectTrigger>
-								<SelectContent>
-									<SelectItem value="auto">Auto detect</SelectItem>
-									{TRANSCRIPTION_LANGUAGES.map((language) => (
-										<SelectItem key={language.code} value={language.code}>
-											{language.name}
-										</SelectItem>
-									))}
-								</SelectContent>
-							</Select>
+								disabled={isProcessing}
+								onChange={(language) => useScriptSettings.setState({ language })}
+							/>
 						</SectionField>
 					</SectionFields>
 
+					{hasScript && (
+						<div className="flex flex-col gap-1.5">
+							<Button type="button" className="w-full" onClick={handleUseScript} disabled={isProcessing}>
+								Make captions from the script
+							</Button>
+							<p className="text-muted-foreground text-[0.7rem] leading-relaxed">Uses the words as you corrected them, without listening again.</p>
+						</div>
+					)}
 					<Button
 						type="button"
-						className="mt-auto w-full"
+						variant={hasScript ? "outline" : "default"}
+						className="w-full"
 						onClick={handleGenerateTranscript}
 						disabled={isProcessing || activeDiagnostics.length > 0}
 					>
@@ -332,6 +334,13 @@ export function Captions() {
 							</ul>
 						</div>
 					)}
+					<div className="flex flex-col gap-2">
+						<h3 className="text-xs">Style</h3>
+						<p className="text-muted-foreground text-[0.7rem] leading-relaxed">
+							{areCaptionsShown ? "Changes all captions on the timeline." : "Used for the captions you make or import."}
+						</p>
+						<CaptionStylePicker look={look} onChange={handleLookChange} />
+					</div>
 				</SectionContent>
 			</Section>
 		</PanelView>

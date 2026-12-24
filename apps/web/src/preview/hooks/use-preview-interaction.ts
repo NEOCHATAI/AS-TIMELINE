@@ -1,4 +1,6 @@
 import { useEffect, useReducer, useState } from "react";
+import { withLinked } from "@/editing/links";
+import { openTracks } from "@/editing/locks";
 import { useEditor } from "@/editor/use-editor";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { useShiftKey } from "@/hooks/use-shift-key";
@@ -32,7 +34,7 @@ export function usePreviewInteraction({
 			isShiftHeld: () => isShiftHeldRef.current,
 		},
 		scene: {
-			getTracks: () => editor.scenes.getActiveScene().tracks,
+			getTracks: () => openTracks(editor.scenes.getActiveScene().tracks),
 			getCurrentTime: () => editor.playback.getCurrentTime(),
 			getMediaAssets: () => editor.media.getAssets(),
 			getCanvasSize: () => editor.project.getActive().settings.canvasSize,
@@ -40,7 +42,9 @@ export function usePreviewInteraction({
 		selection: {
 			getSelected: () => editor.selection.getSelectedElements(),
 			setSelected: (elements) =>
-				editor.selection.setSelectedElements({ elements: [...elements] }),
+				editor.selection.setSelectedElements({
+					elements: withLinked({ tracks: editor.scenes.getActiveScene().tracks, refs: elements }),
+				}),
 			clearSelection: () => editor.selection.clearSelection(),
 		},
 		timeline: {

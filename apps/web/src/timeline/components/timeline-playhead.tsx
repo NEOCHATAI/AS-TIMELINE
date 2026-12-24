@@ -2,12 +2,8 @@
 
 import { useRef } from "react";
 import { useContainerSize } from "@/hooks/use-container-size";
-import {
-	getCenteredLineLeft,
-	TIMELINE_INDICATOR_LINE_WIDTH_PX,
-	timelineTimeToSnappedPixels,
-} from "@/timeline";
-import { useScrollPosition } from "@/timeline/hooks/use-scroll-position";
+import { TIMELINE_INDICATOR_LINE_WIDTH_PX } from "@/timeline";
+import { useTimelineView } from "@/timeline/timeline-view";
 import { useTimelinePlayhead } from "@/timeline/hooks/use-timeline-playhead";
 import {
 	addMediaTime,
@@ -47,7 +43,9 @@ export function TimelinePlayhead({
 	const internalPlayheadRef = useRef<HTMLDivElement>(null);
 	const playheadRef = externalPlayheadRef || internalPlayheadRef;
 
+	const view = useTimelineView();
 	const { handlePlayheadMouseDown } = useTimelinePlayhead({
+		view,
 		zoomLevel,
 		rulerRef,
 		rulerScrollRef,
@@ -58,7 +56,6 @@ export function TimelinePlayhead({
 	const { height: tracksHeight } = useContainerSize({
 		containerRef: tracksScrollRef,
 	});
-	const { scrollLeft } = useScrollPosition({ scrollRef: tracksScrollRef });
 
 	const timelineContainerHeight =
 		timelineHeight || tracksHeight || 400;
@@ -69,12 +66,6 @@ export function TimelinePlayhead({
 	);
 
 	const currentTime = editor.playback.getCurrentTime();
-	const centerPosition = timelineTimeToSnappedPixels({
-		time: currentTime,
-		zoomLevel,
-	});
-	const leftPosition =
-		getCenteredLineLeft({ centerPixel: centerPosition }) - scrollLeft;
 
 	const handlePlayheadKeyDown = (
 		event: React.KeyboardEvent<HTMLDivElement>,
@@ -114,7 +105,8 @@ export function TimelinePlayhead({
 			tabIndex={0}
 			className="pointer-events-none absolute"
 			style={{
-				left: `${leftPosition}px`,
+				// Moved by the controller, which keeps up with every scroll and frame.
+				left: 0,
 				top: 0,
 				height: `${totalHeight}px`,
 				width: `${TIMELINE_INDICATOR_LINE_WIDTH_PX}px`,
@@ -122,12 +114,12 @@ export function TimelinePlayhead({
 			}}
 			onKeyDown={handlePlayheadKeyDown}
 		>
-			<div className="bg-primary pointer-events-none absolute left-0 h-full w-0.5" />
+			<div className="playhead-line pointer-events-none absolute top-2 bottom-0 left-0 w-0.5" />
 
 			<button
 				type="button"
 				aria-label="Drag playhead"
-				className={`pointer-events-auto absolute top-1 left-1/2 size-3 -translate-x-1/2 transform cursor-col-resize rounded-full border-2 shadow-xs ${isSnappingToPlayhead ? "bg-primary border-primary" : "bg-primary border-primary/50"}`}
+				className={`playhead-knob pointer-events-auto absolute top-0.5 left-1/2 h-4 w-3 -translate-x-1/2 transform cursor-col-resize ${isSnappingToPlayhead ? "ring-primary ring-2" : ""}`}
 				onMouseDown={handlePlayheadMouseDown}
 			/>
 		</div>

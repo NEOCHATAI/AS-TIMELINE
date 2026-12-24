@@ -15,23 +15,23 @@ interface SnapIndicatorProps {
 	tracksScrollRef: React.RefObject<HTMLDivElement | null>;
 }
 
-export function SnapIndicator({
+/** Mounted only while something snaps, so plain scrolling never touches it. */
+export function SnapIndicator({ snapPoint, isVisible, ...props }: SnapIndicatorProps) {
+	return isVisible && snapPoint ? <SnapLine snapPoint={snapPoint} {...props} /> : null;
+}
+
+function SnapLine({
 	snapPoint,
 	zoomLevel,
-	isVisible,
 	timelineRef,
 	tracksScrollRef,
-}: SnapIndicatorProps) {
+}: Omit<SnapIndicatorProps, "isVisible">) {
 	const { leftPosition, topPosition, height } = useSnapIndicatorPosition({
 		snapPoint,
 		zoomLevel,
 		timelineRef,
 		tracksScrollRef,
 	});
-
-	if (!isVisible || !snapPoint) {
-		return null;
-	}
 
 	return (
 		<div

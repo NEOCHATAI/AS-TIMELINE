@@ -9,7 +9,7 @@ import {
 	SheetTrigger,
 } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { Check, ListCheck, Trash2 } from "lucide-react";
+import { Check, ListCheck, Plus, Trash2 } from "lucide-react";
 import { cn } from "@/utils/ui";
 import { useState } from "react";
 import {
@@ -21,14 +21,17 @@ import {
 	DialogFooter,
 	DialogTrigger,
 } from "@/components/ui/dialog";
+import { insertTimeline } from "@/nested/actions";
+import { hasInside } from "@/nested/media";
+import { usersOf } from "@/nested/nest";
 import { canDeleteScene, getMainScene } from "@/timeline/scenes";
 import { toast } from "sonner";
 import { useEditor } from "@/editor/use-editor";
 
 export function ScenesView({ children }: { children: React.ReactNode }) {
 	const editor = useEditor();
-	const scenes = editor.scenes.getScenes();
-	const currentScene = editor.scenes.getActiveScene();
+	const scenes = useEditor((e) => e.scenes.getScenes());
+	const currentScene = useEditor((e) => e.scenes.getActiveScene());
 	const [isSelectMode, setIsSelectMode] = useState(false);
 	const [selectedScenes, setSelectedScenes] = useState<Set<string>>(new Set());
 
@@ -42,6 +45,15 @@ export function ScenesView({ children }: { children: React.ReactNode }) {
 			await editor.scenes.switchToScene({ sceneId });
 		} catch (error) {
 			console.error("Failed to switch scene:", error);
+		}
+	};
+
+	const handleInsert = (sceneId: string) => {
+		try {
+			insertTimeline({ editor, sceneId });
+			toast.success("Added as a clip at the playhead.");
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : "That didn't work.");
 		}
 	};
 
@@ -69,7 +81,7 @@ export function ScenesView({ children }: { children: React.ReactNode }) {
 				continue;
 			}
 
-			const { canDelete, reason } = canDeleteScene({ scene });
+			const { canDelete, reason } = canDeleteScene({ scene, usedIn: usersOf({ scenes, sceneId }) });
 			if (!canDelete) {
 				toast.error(reason || "Failed to delete scene");
 				continue;
@@ -141,11 +153,11 @@ export function ScenesView({ children }: { children: React.ReactNode }) {
 					) : (
 						<div className="space-y-2">
 							{scenes.map((scene) => (
+								<div key={scene.id} className="flex items-center gap-1.5">
 								<Button
-									key={scene.id}
 									variant="outline"
 									className={cn(
-										"w-full justify-between font-normal",
+										"min-w-0 flex-1 justify-between font-normal",
 										currentScene?.id === scene.id &&
 											!isSelectMode &&
 											"border-primary !text-primary",
@@ -155,14 +167,29 @@ export function ScenesView({ children }: { children: React.ReactNode }) {
 									)}
 									onClick={() => handleSceneSwitch(scene.id)}
 								>
-									<span>{scene.name}</span>
+									<span className="truncate">{scene.name}</span>
 									<div className="flex items-center gap-2">
+										{scene.kind && (
+											<span className="text-muted-foreground text-xs">{scene.kind === "multicam" ? "Multicam" : "Compound"}</span>
+										)}
 										{((isSelectMode && selectedScenes.has(scene.id)) ||
 											(!isSelectMode && currentScene?.id === scene.id)) && (
 											<Check className="size-4" />
 										)}
 									</div>
 								</Button>
+								{!isSelectMode && !scene.isMain && currentScene && !hasInside({ scenes, sceneId: scene.id, searched: currentScene.id }) && (
+									<Button
+										variant="outline"
+										size="icon"
+										title={`Add ${scene.name} as a clip at the playhead`}
+										aria-label={`Add ${scene.name} as a clip at the playhead`}
+										onClick={() => handleInsert(scene.id)}
+									>
+										<Plus />
+									</Button>
+								)}
+								</div>
 							))}
 						</div>
 					)}

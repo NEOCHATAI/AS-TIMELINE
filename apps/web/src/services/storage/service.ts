@@ -1,8 +1,9 @@
 import type { TProject, TProjectMetadata } from "@/project/types";
 import { getProjectDurationFromScenes } from "@/timeline/scenes";
+import type { MatteFile } from "@/cutout/types";
 import type { MediaAsset } from "@/media/types";
 import { IndexedDBAdapter } from "./indexeddb-adapter";
-import { OPFSAdapter } from "./opfs-adapter";
+import { type OpenFile, OPFSAdapter } from "./opfs-adapter";
 import {
 	type StorageCapacityCheckResult,
 	StorageQuotaExceededError,
@@ -14,44 +15,28 @@ import type {
 	MediaAssetData,
 	StorageConfig,
 	SerializedProject,
-	SerializedScene,
 } from "./types";
+import { fromProjectRecord, toProjectRecord } from "./project-record";
 import type { SavedSoundsData, SavedSound, SoundEffect } from "@/sounds/types";
 import {
 	migrations,
 	runStorageMigrations,
 } from "@/services/storage/migrations";
-import type { Bookmark, SceneTracks, TScene } from "@/timeline";
+import type { TScene } from "@/timeline";
 import { roundMediaTime } from "@/wasm";
 
-function normalizeBookmarks({ raw }: { raw: unknown }): Bookmark[] {
-	if (!Array.isArray(raw)) return [];
-	return raw
-		.map((item): Bookmark | null => {
-			if (typeof item === "number") {
-				return { time: roundMediaTime({ time: item }) };
-			}
-			const obj = item as Record<string, unknown>;
-			if (
-				typeof obj !== "object" ||
-				obj === null ||
-				typeof obj.time !== "number"
-			) {
-				return null;
-			}
-			return {
-				time: roundMediaTime({ time: obj.time }),
-				...(typeof obj.note === "string" && { note: obj.note }),
-				...(typeof obj.color === "string" && { color: obj.color }),
-				...(typeof obj.duration === "number" && {
-					duration: roundMediaTime({ time: obj.duration }),
-				}),
-			};
-		})
-		.filter((b): b is Bookmark => b !== null);
-}
+const PROXY = "proxy";
+
+/** What is kept beside a media file. */
+const extraFiles = ({ mattes = [], proxy }: Pick<MediaAsset, "mattes" | "proxy">): { name: string; file: File }[] => [
+	...mattes.map(({ id, file }) => ({ name: id, file })),
+	...(proxy ? [{ name: PROXY, file: proxy }] : []),
+];
+
+const extraKey = ({ id, name }: { id: string; name: string }) => `${id}.${name}`;
 
 class StorageService {
+	private removals: Promise<void> = Promise.resolve();
 	private projectsAdapter: IndexedDBAdapter<SerializedProject>;
 	private savedSoundsAdapter: IndexedDBAdapter<SavedSoundsData>;
 	private config: StorageConfig;
@@ -118,52 +103,10 @@ class StorageService {
 		return isStorageQuotaExceededError({ error });
 	}
 
-	private stripAudioBuffers({ tracks }: { tracks: SceneTracks }): SceneTracks {
-		return {
-			...tracks,
-			audio: tracks.audio.map((track) => ({
-				...track,
-				elements: track.elements.map((element) => {
-					const { buffer: _buffer, ...rest } = element;
-					return rest;
-				}),
-			})),
-		};
-	}
-
 	async saveProject({ project }: { project: TProject }): Promise<void> {
-		const duration =
-			project.metadata.duration ??
-			getProjectDurationFromScenes({ scenes: project.scenes });
-		const serializedScenes: SerializedScene[] = project.scenes.map((scene) => ({
-			id: scene.id,
-			name: scene.name,
-			isMain: scene.isMain,
-			tracks: this.stripAudioBuffers({ tracks: scene.tracks }),
-			bookmarks: scene.bookmarks,
-			createdAt: scene.createdAt.toISOString(),
-			updatedAt: scene.updatedAt.toISOString(),
-		}));
-
-		const serializedProject: SerializedProject = {
-			metadata: {
-				id: project.metadata.id,
-				name: project.metadata.name,
-				thumbnail: project.metadata.thumbnail,
-				duration,
-				createdAt: project.metadata.createdAt.toISOString(),
-				updatedAt: project.metadata.updatedAt.toISOString(),
-			},
-			scenes: serializedScenes,
-			currentSceneId: project.currentSceneId,
-			settings: project.settings,
-			version: project.version,
-			timelineViewState: project.timelineViewState,
-		};
-
 		await this.projectsAdapter.set({
 			key: project.metadata.id,
-			value: serializedProject,
+			value: toProjectRecord({ project }),
 		});
 	}
 
@@ -190,38 +133,7 @@ class StorageService {
 			return null;
 		}
 
-		const scenes =
-			serializedProject.scenes?.map((scene) => ({
-				id: scene.id,
-				name: scene.name,
-				isMain: scene.isMain,
-				tracks: scene.tracks,
-				bookmarks: normalizeBookmarks({ raw: scene.bookmarks }),
-				createdAt: new Date(scene.createdAt),
-				updatedAt: new Date(scene.updatedAt),
-			})) ?? [];
-
-		const project: TProject = {
-			metadata: {
-				id: serializedProject.metadata.id,
-				name: serializedProject.metadata.name,
-				thumbnail: serializedProject.metadata.thumbnail,
-				duration: roundMediaTime({
-					time:
-						serializedProject.metadata.duration ??
-						getProjectDurationFromScenes({ scenes }),
-				}),
-				createdAt: new Date(serializedProject.metadata.createdAt),
-				updatedAt: new Date(serializedProject.metadata.updatedAt),
-			},
-			scenes,
-			currentSceneId: serializedProject.currentSceneId || "",
-			settings: serializedProject.settings,
-			version: serializedProject.version,
-			timelineViewState: serializedProject.timelineViewState,
-		};
-
-		return { project };
+		return { project: fromProjectRecord({ record: serializedProject }) };
 	}
 
 	async loadAllProjects(): Promise<TProject[]> {
@@ -284,12 +196,23 @@ class StorageService {
 		await this.projectsAdapter.remove(id);
 	}
 
+	/** Where a light copy is written. It belongs to the file once `setProxy` was called with it. */
+	openProxyFile({ projectId, id }: { projectId: string; id: string }): Promise<OpenFile> {
+		return this.getProjectMediaAdapters({ projectId }).mediaAssetsAdapter.open(extraKey({ id, name: PROXY }));
+	}
+
 	async saveMediaAsset({
 		projectId,
 		mediaAsset,
+		onlyExtra,
+		isExtraStored = false,
 	}: {
 		projectId: string;
 		mediaAsset: MediaAsset;
+		/** Saves just this cut-out, or the light copy ("proxy"), of a file that is stored already. */
+		onlyExtra?: string;
+		/** Its file is in its place already. */
+		isExtraStored?: boolean;
 	}): Promise<void> {
 		const { mediaMetadataAdapter, mediaAssetsAdapter } =
 			this.getProjectMediaAdapters({ projectId });
@@ -303,29 +226,37 @@ class StorageService {
 			width: mediaAsset.width,
 			height: mediaAsset.height,
 			duration: mediaAsset.duration,
+			fps: mediaAsset.fps,
+			hasAudio: mediaAsset.hasAudio,
 			thumbnailUrl: mediaAsset.thumbnailUrl,
 			ephemeral: mediaAsset.ephemeral,
+			credit: mediaAsset.credit,
+			mattes: mediaAsset.mattes?.map(({ id, model, from, to }) => ({ id, model, from, to })),
+			hasProxy: mediaAsset.proxy !== undefined || undefined,
 		};
+		const files = [
+			...(onlyExtra === undefined ? [{ key: mediaAsset.id, value: mediaAsset.file }] : []),
+			...extraFiles(mediaAsset)
+				.filter(({ name }) => onlyExtra === undefined || (name === onlyExtra && !isExtraStored))
+				.map(({ name, file }) => ({ key: extraKey({ id: mediaAsset.id, name }), value: file })),
+		];
 
 		try {
-			await mediaAssetsAdapter.set({
-				key: mediaAsset.id,
-				value: mediaAsset.file,
-			});
+			for (const file of files) await mediaAssetsAdapter.set(file);
 			await mediaMetadataAdapter.set({
 				key: mediaAsset.id,
 				value: metadata,
 			});
 		} catch (error) {
 			try {
-				await mediaAssetsAdapter.remove(mediaAsset.id);
+				for (const { key } of files) await mediaAssetsAdapter.remove(key);
 			} catch {
 				// Ignore cleanup failures so the original storage error is preserved.
 			}
 
 			if (this.isQuotaExceededError({ error })) {
 				throw new StorageQuotaExceededError({
-					requiredBytes: mediaAsset.file.size,
+					requiredBytes: files.reduce((sum, { value }) => sum + value.size, 0),
 				});
 			}
 
@@ -348,7 +279,15 @@ class StorageService {
 			mediaMetadataAdapter.get(id),
 		]);
 
-		if (!file || !metadata) return null;
+		if (!file || !metadata || metadata.isRemoved) return null;
+
+		const extra = (name: string) => mediaAssetsAdapter.get(extraKey({ id, name }));
+		const mattes: MatteFile[] = [];
+		for (const matte of metadata.mattes ?? []) {
+			const film = await extra(matte.id);
+			if (film) mattes.push({ ...matte, file: film });
+		}
+		const proxy = metadata.hasProxy ? await extra(PROXY) : null;
 
 		let url: string;
 		if (metadata.type === "image" && (!file.type || file.type === "")) {
@@ -376,8 +315,13 @@ class StorageService {
 			width: metadata.width,
 			height: metadata.height,
 			duration: metadata.duration,
+			fps: metadata.fps,
+			hasAudio: metadata.hasAudio,
 			thumbnailUrl: metadata.thumbnailUrl,
 			ephemeral: metadata.ephemeral,
+			credit: metadata.credit,
+			...(mattes.length > 0 && { mattes }),
+			...(proxy && { proxy }),
 		};
 	}
 
@@ -403,6 +347,42 @@ class StorageService {
 		return mediaItems;
 	}
 
+	/** Hides a file, or brings it back. `purgeRemovedMedia` erases what is still hidden. */
+	setMediaAssetRemoved({
+		projectId,
+		id,
+		isRemoved,
+	}: {
+		projectId: string;
+		id: string;
+		isRemoved: boolean;
+	}): Promise<void> {
+		return this.afterRemovals(async () => {
+			const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });
+			const metadata = await mediaMetadataAdapter.get(id);
+			if (!metadata) return;
+			await mediaMetadataAdapter.set({ key: id, value: { ...metadata, isRemoved: isRemoved || undefined } });
+		});
+	}
+
+	/** Only when nothing can be undone any more: as a project opens or has closed. */
+	purgeRemovedMedia({ projectId }: { projectId: string }): Promise<void> {
+		return this.afterRemovals(async () => {
+			const { mediaMetadataAdapter } = this.getProjectMediaAdapters({ projectId });
+			for (const id of await mediaMetadataAdapter.list()) {
+				const metadata = await mediaMetadataAdapter.get(id);
+				if (metadata?.isRemoved) await this.deleteMediaAsset({ projectId, id });
+			}
+		});
+	}
+
+	/** One at a time, so erasing never overtakes an undo. */
+	private afterRemovals(run: () => Promise<void>): Promise<void> {
+		const turn = this.removals.then(run);
+		this.removals = turn.catch(() => {});
+		return turn;
+	}
+
 	async deleteMediaAsset({
 		projectId,
 		id,
@@ -413,8 +393,11 @@ class StorageService {
 		const { mediaMetadataAdapter, mediaAssetsAdapter } =
 			this.getProjectMediaAdapters({ projectId });
 
+		const metadata = await mediaMetadataAdapter.get(id);
+		const extras = [...(metadata?.mattes ?? []).map((matte) => matte.id), PROXY];
 		await Promise.all([
 			mediaAssetsAdapter.remove(id),
+			...extras.map((name) => mediaAssetsAdapter.remove(extraKey({ id, name }))),
 			mediaMetadataAdapter.remove(id),
 		]);
 	}

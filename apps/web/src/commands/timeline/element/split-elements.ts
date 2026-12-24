@@ -8,7 +8,8 @@ import { generateUUID } from "@/utils/id";
 import { EditorCore } from "@/core";
 import { isRetimableElement } from "@/timeline";
 import { splitAnimationsAtTime } from "@/animation";
-import { getSourceSpanAtClipTime } from "@/retime";
+import { splitLinks } from "@/editing/links";
+import { getSourceSpanAtClipTime, moveRetimeStart } from "@/retime";
 import {
 	addMediaTime,
 	type MediaTime,
@@ -19,6 +20,7 @@ import {
 export class SplitElementsCommand extends Command {
 	private savedState: SceneTracks | null = null;
 	private rightSideElements: { trackId: string; elementId: string }[] = [];
+	private readonly rightIds = new Map<string, string>();
 	private readonly elements: { trackId: string; elementId: string }[];
 	private readonly splitTime: MediaTime;
 	private readonly retainSide: "both" | "left" | "right";
@@ -36,6 +38,12 @@ export class SplitElementsCommand extends Command {
 		this.elements = elements;
 		this.splitTime = splitTime;
 		this.retainSide = retainSide;
+	}
+
+	private rightIdFor(elementId: string): string {
+		const id = this.rightIds.get(elementId) ?? generateUUID();
+		this.rightIds.set(elementId, id);
+		return id;
 	}
 
 	getRightSideElements(): { trackId: string; elementId: string }[] {
@@ -112,6 +120,7 @@ export class SplitElementsCommand extends Command {
 					a: totalSourceSpan,
 					b: leftSourceSpan,
 				});
+				const rightRetime = moveRetimeStart({ retime: retimeRef, sourceDelta: leftSourceSpan });
 				const { leftAnimations, rightAnimations } = splitAnimationsAtTime({
 					animations: element.animations,
 					splitTime: relativeTime,
@@ -134,13 +143,12 @@ export class SplitElementsCommand extends Command {
 							...element,
 							duration: leftVisibleDuration,
 							trimEnd: leftTrimEnd,
-							name: `${element.name} (left)`,
 							animations: leftAnimations,
 							...(retimeRef !== undefined ? { retime: retimeRef } : {}),
 						},
 					];
 				} else if (this.retainSide === "right") {
-					const newId = generateUUID();
+					const newId = this.rightIdFor(element.id);
 					this.rightSideElements.push({
 						trackId: track.id,
 						elementId: newId,
@@ -152,13 +160,12 @@ export class SplitElementsCommand extends Command {
 							startTime: this.splitTime,
 							duration: rightVisibleDuration,
 							trimStart: rightTrimStart,
-							name: `${element.name} (right)`,
 							animations: rightAnimations,
-							...(retimeRef !== undefined ? { retime: retimeRef } : {}),
+							...(rightRetime !== undefined ? { retime: rightRetime } : {}),
 						},
 					];
 				} else {
-					const secondElementId = generateUUID();
+					const secondElementId = this.rightIdFor(element.id);
 					this.rightSideElements.push({
 						trackId: track.id,
 						elementId: secondElementId,
@@ -168,19 +175,19 @@ export class SplitElementsCommand extends Command {
 							...element,
 							duration: leftVisibleDuration,
 							trimEnd: leftTrimEnd,
-							name: `${element.name} (left)`,
 							animations: leftAnimations,
+							transitionOut: undefined,
 							...(retimeRef !== undefined ? { retime: retimeRef } : {}),
 						},
 						{
 							...element,
+							transitionIn: undefined,
 							id: secondElementId,
 							startTime: this.splitTime,
 							duration: rightVisibleDuration,
 							trimStart: rightTrimStart,
-							name: `${element.name} (right)`,
 							animations: rightAnimations,
-							...(retimeRef !== undefined ? { retime: retimeRef } : {}),
+							...(rightRetime !== undefined ? { retime: rightRetime } : {}),
 						},
 					];
 				}
@@ -197,7 +204,10 @@ export class SplitElementsCommand extends Command {
 			audio: this.savedState.audio.map((track) => splitTrack(track)),
 		};
 
-		editor.timeline.updateTracks(updatedTracks);
+		const pieces = new Set(this.rightSideElements.map(({ elementId }) => elementId));
+		editor.timeline.updateTracks(
+			this.retainSide === "both" ? splitLinks({ tracks: updatedTracks, time: this.splitTime, pieces }) : updatedTracks,
+		);
 
 		if (this.rightSideElements.length > 0) {
 			return createElementSelectionResult(this.rightSideElements);

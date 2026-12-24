@@ -1,28 +1,26 @@
-import Image from "next/image";
+import { FaInstagram, FaSnapchat, FaTiktok, FaYoutube } from "react-icons/fa6";
 import type { GuideDefinition } from "@/guides/types";
 import { TikTokLayout } from "./tiktok-layout";
+
+const LOGOS = {
+	"tiktok.com": FaTiktok,
+	"instagram.com": FaInstagram,
+	"youtube.com": FaYoutube,
+	"snapchat.com": FaSnapchat,
+} as const;
 
 function PlatformLogo({
 	domain,
 	className = "size-4",
 }: {
-	domain: string;
+	domain: keyof typeof LOGOS;
 	className?: string;
 }) {
-	return (
-		<Image
-			src={`https://cdn.brandfetch.io/${domain}/w/64/h/64`}
-			alt=""
-			width={18}
-			height={18}
-			className={className}
-			draggable={false}
-			unoptimized
-		/>
-	);
+	const Logo = LOGOS[domain];
+	return <Logo aria-hidden="true" className={className} />;
 }
 
-function PlatformGuidePreview({ domain }: { domain: string }) {
+function PlatformGuidePreview({ domain }: { domain: keyof typeof LOGOS }) {
 	return <PlatformLogo domain={domain} />;
 }
 
@@ -33,7 +31,7 @@ function platformGuide({
 }: {
 	id: string;
 	label: string;
-	domain: string;
+	domain: keyof typeof LOGOS;
 }): GuideDefinition {
 	return {
 		id,

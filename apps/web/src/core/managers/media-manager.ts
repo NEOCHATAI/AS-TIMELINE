@@ -1,6 +1,8 @@
 import type { EditorCore } from "@/core";
 import { toast } from "sonner";
+import type { MatteFile } from "@/cutout/types";
 import type { MediaAsset } from "@/media/types";
+import { createMediaList } from "@/nested/media";
 import { storageService } from "@/services/storage/service";
 import { generateUUID } from "@/utils/id";
 import { videoCache } from "@/services/video-cache/service";
@@ -10,6 +12,7 @@ import { BatchCommand, RemoveMediaAssetCommand } from "@/commands";
 export class MediaManager {
 	private assets: MediaAsset[] = [];
 	private isLoading = false;
+	private readonly withTimelines = createMediaList();
 	private listeners = new Set<() => void>();
 
 	constructor(private editor: EditorCore) {}
@@ -48,6 +51,37 @@ export class MediaManager {
 
 			return null;
 		}
+	}
+
+	/** Keeps a cut-out with its file, so every clip of it can use it. */
+	async addMatte({ mediaId, matte }: { mediaId: string; matte: MatteFile }): Promise<void> {
+		await this.addExtra({ mediaId, name: matte.id, change: ({ mattes = [] }) => ({ mattes: [...mattes, matte] }) });
+	}
+
+	/** Keeps a light copy with its file. It has to be the one written to `openProxyFile`. */
+	async setProxy({ mediaId, proxy }: { mediaId: string; proxy: File }): Promise<void> {
+		await this.addExtra({ mediaId, name: "proxy", change: () => ({ proxy }), isStored: true });
+	}
+
+	private async addExtra({
+		mediaId,
+		name,
+		change,
+		isStored,
+	}: {
+		mediaId: string;
+		name: string;
+		change: (asset: MediaAsset) => Partial<MediaAsset>;
+		isStored?: boolean;
+	}): Promise<void> {
+		const asset = this.assets.find(({ id }) => id === mediaId);
+		const project = this.editor.project.getActiveOrNull();
+		if (!asset || !project) throw new Error("The video isn't in this project any more.");
+		const mediaAsset = { ...asset, ...change(asset) };
+		// Shown first: two of these at once would otherwise drop each other's.
+		this.assets = this.assets.map((other) => (other === asset ? mediaAsset : other));
+		this.notify();
+		await storageService.saveMediaAsset({ projectId: project.metadata.id, mediaAsset, onlyExtra: name, isExtraStored: isStored });
 	}
 
 	removeMediaAsset({ projectId, id }: { projectId: string; id: string }): void {
@@ -89,6 +123,9 @@ export class MediaManager {
 		this.notify();
 
 		try {
+			await storageService.purgeRemovedMedia({ projectId }).catch((error) => {
+				console.warn("Deleted media is still stored:", error);
+			});
 			const mediaAssets = await storageService.loadAllMediaAssets({
 				projectId,
 			});
@@ -146,12 +183,17 @@ export class MediaManager {
 		this.notify();
 	}
 
+	/** The project's files, and its timelines that can be clips of others. */
 	getAssets(): MediaAsset[] {
-		return this.assets;
+		return this.withTimelines({
+			files: this.assets,
+			scenes: this.editor.scenes.getScenes(),
+			canvas: this.editor.project.getActiveOrNull()?.settings.canvasSize,
+		});
 	}
 
 	setAssets({ assets }: { assets: MediaAsset[] }): void {
-		this.assets = assets;
+		this.assets = assets.filter(({ nested }) => !nested);
 		this.notify();
 	}
 

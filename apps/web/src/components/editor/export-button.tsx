@@ -1,336 +1,508 @@
 "use client";
 
-import { useState } from "react";
-import { TransitionTopIcon } from "@hugeicons/core-free-icons";
+import { FolderOpenIcon, TransitionTopIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import {
-	Popover,
-	PopoverContent,
-	PopoverTrigger,
-} from "@/components/ui/popover";
+import { canEncodeVideo } from "mediabunny";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { useActionHandler } from "@/actions/use-action-handler";
+import { useShortcutLabel } from "@/actions/use-shortcut-label";
+import { getHost } from "@/agent/host";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Progress } from "@/components/ui/progress";
-import { Checkbox } from "@/components/ui/checkbox";
-import { cn } from "@/utils/ui";
+import { Segmented } from "@/components/ui/segmented";
+import { Switch } from "@/components/ui/switch";
+import type { EditorCore } from "@/core";
+import { useEditor } from "@/editor/use-editor";
 import {
-	getExportMimeType,
-	getExportFileExtension,
 	downloadBuffer,
-} from "@/export";
-import { Check, Copy, Download, RotateCcw } from "lucide-react";
-import {
-	EXPORT_FORMAT_VALUES,
-	EXPORT_QUALITY_VALUES,
+	type ExportCodec,
 	type ExportFormat,
 	type ExportQuality,
+	getExportFileExtension,
+	getExportMimeType,
+	isAudioOnly,
 } from "@/export";
+import { createFileDestination } from "@/export/destination";
 import {
-	Section,
-	SectionContent,
-	SectionHeader,
-	SectionTitle,
-} from "@/components/section";
-import { useEditor } from "@/editor/use-editor";
-import { DEFAULT_EXPORT_OPTIONS } from "@/export/defaults";
+	CODEC_NAMES,
+	codecFor,
+	EXPORT_PRESETS,
+	type ExportSettings,
+	estimateBytes,
+	exportSize,
+	FORMAT_CODECS,
+	formatBytes,
+	formatRemaining,
+	videoBitrate,
+} from "@/export/settings";
+import { useExportSettings } from "@/export/settings-store";
+import { Picker, Problem, Row } from "@/export/components/fields";
+import { frameRateToFloat } from "@/fps/utils";
+import { markedRange, type TimeRange } from "@/range/marks";
+import { getMarks } from "@/range/read";
+import { frameTap } from "@/services/renderer/frame-tap";
+import { exportGif, saveFrame, type StillFormat } from "@/stills/actions";
+import { GifSetup } from "@/stills/components/gif-setup";
+import { PictureSetup } from "@/stills/components/picture-setup";
+import { useGifExport } from "@/stills/gif/store";
+import { cn } from "@/utils/ui";
+import { type MediaTime, mediaTimeToSeconds } from "@/wasm";
 
-function isExportFormat(value: string): value is ExportFormat {
-	return EXPORT_FORMAT_VALUES.some((formatValue) => formatValue === value);
-}
-
-function isExportQuality(value: string): value is ExportQuality {
-	return EXPORT_QUALITY_VALUES.some((qualityValue) => qualityValue === value);
-}
+type Saved = { path: string; bytes: number };
 
 export function ExportButton() {
-	const [isExportPopoverOpen, setIsExportPopoverOpen] = useState(false);
-	const editor = useEditor();
-	const activeProject = useEditor((e) => e.project.getActiveOrNull());
-	const hasProject = !!activeProject;
+	const [isOpen, setIsOpen] = useState(false);
+	const [saved, setSaved] = useState<Saved | null>(null);
+	const hasProject = useEditor((e) => Boolean(e.project.getActiveOrNull()));
+	const video = useEditor((e) => e.project.getExportState());
+	const gifProgress = useGifExport((state) => state.progress);
+	const isExporting = video.isExporting || gifProgress !== null;
+	const progress = video.isExporting ? video.progress : (gifProgress ?? 0);
+	const shortcut = useShortcutLabel("export-video");
 
-	const handlePopoverOpenChange = ({ open }: { open: boolean }) => {
-		if (!open) {
-			editor.project.cancelExport();
-			editor.project.clearExportState();
-		}
-		setIsExportPopoverOpen(open);
-	};
+	useActionHandler("export-video", () => hasProject && setIsOpen(true), undefined);
+
+	useEffect(() => {
+		getHost()?.export.progress(isExporting ? progress : null);
+	}, [isExporting, progress]);
 
 	return (
 		<Popover
-			open={isExportPopoverOpen}
-			onOpenChange={(open) => handlePopoverOpenChange({ open })}
+			open={isOpen}
+			onOpenChange={(open) => {
+				setIsOpen(open);
+				if (!open) setSaved(null);
+			}}
 		>
 			<PopoverTrigger asChild>
 				<button
 					type="button"
-					className={cn(
-						"flex items-center gap-1.5 rounded-md bg-[#38BDF8] px-[0.12rem] py-[0.12rem] text-white",
-						hasProject ? "cursor-pointer" : "cursor-not-allowed opacity-50",
-					)}
-					onClick={hasProject ? () => setIsExportPopoverOpen(true) : undefined}
+					className="primary-fill press relative inline-flex h-8 min-w-24 cursor-pointer items-center justify-center gap-1.5 overflow-hidden rounded-full px-4 text-[0.82rem] font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+					title={shortcut ? `Export (${shortcut})` : "Export"}
 					disabled={!hasProject}
-					onKeyDown={(event) => {
-						if (hasProject && (event.key === "Enter" || event.key === " ")) {
-							event.preventDefault();
-							setIsExportPopoverOpen(true);
-						}
-					}}
 				>
-					<div className="relative flex items-center gap-1.5 rounded-[0.6rem] bg-linear-270 from-[#2567EC] to-[#37B6F7] px-4 py-1 shadow-[0_1px_3px_0px_rgba(0,0,0,0.65)]">
-						<HugeiconsIcon icon={TransitionTopIcon} className="z-50 size-3.5" />
-						<span className="z-50 text-[0.875rem]">Export</span>
-						<div className="absolute top-0 left-0 z-10 flex size-full items-center justify-center rounded-[0.6rem] bg-linear-to-t from-white/0 to-white/50">
-							<div className="absolute top-[0.08rem] z-50 h-[calc(100%-2px)] w-[calc(100%-2px)] rounded-[0.6rem] bg-linear-270 from-[#2567EC] to-[#37B6F7]"></div>
-						</div>
-					</div>
+					{isExporting && (
+						<span
+							aria-hidden
+							className="absolute inset-y-0 left-0 bg-white/25 transition-[width] duration-300"
+							style={{ width: `${progress * 100}%` }}
+						/>
+					)}
+					{isExporting ? (
+						<span className="tabular relative">{Math.floor(progress * 100)}%</span>
+					) : (
+						<>
+							<HugeiconsIcon icon={TransitionTopIcon} className="size-3.5" />
+							Export
+						</>
+					)}
 				</button>
 			</PopoverTrigger>
-			{hasProject && <ExportPopover onOpenChange={setIsExportPopoverOpen} />}
+			{hasProject && (
+				<PopoverContent align="end" className="flex w-[23rem] flex-col gap-4" data-testid="export-panel">
+					<ExportPanel saved={saved} onSaved={setSaved} />
+				</PopoverContent>
+			)}
 		</Popover>
 	);
 }
 
-function ExportPopover({
-	onOpenChange,
+/** Shared by the panel's lifetime and an export that outlives it. */
+async function runExport({
+	editor,
+	settings,
+	range,
 }: {
-	onOpenChange: (open: boolean) => void;
-}) {
-	const editor = useEditor();
-	const activeProject = useEditor((e) => e.project.getActive());
-	const exportState = useEditor((e) => e.project.getExportState());
-	const { isExporting, progress, result: exportResult } = exportState;
-	const [format, setFormat] = useState<ExportFormat>(
-		DEFAULT_EXPORT_OPTIONS.format,
-	);
-	const [quality, setQuality] = useState<ExportQuality>(
-		DEFAULT_EXPORT_OPTIONS.quality,
-	);
-	const [shouldIncludeAudio, setShouldIncludeAudio] = useState<boolean>(
-		DEFAULT_EXPORT_OPTIONS.includeAudio ?? true,
-	);
+	editor: EditorCore;
+	settings: ExportSettings;
+	range?: TimeRange;
+}): Promise<Saved | null> {
+	const project = editor.project.getActive();
+	const { format, shortSide, ...rest } = settings;
+	const host = getHost();
+	const file = host ? await host.export.begin({ name: project.metadata.name, extension: format }) : null;
+	if (host && !file) return null;
 
-	const handleExport = async () => {
-		if (!activeProject) return;
-
+	editor.playback.pause();
+	try {
 		const result = await editor.project.export({
 			options: {
+				...rest,
 				format,
-				quality,
-				fps: activeProject.settings.fps,
-				includeAudio: shouldIncludeAudio,
+				shortSide: shortSide ?? undefined,
+				fps: project.settings.fps,
+				range,
+				destination: host && file ? createFileDestination({ host, token: file.token }) : undefined,
 			},
 		});
-
 		if (result.cancelled) {
 			editor.project.clearExportState();
-			return;
+			return null;
 		}
-
-		if (result.success && result.buffer) {
+		if (!result.success) throw new Error(result.error ?? "The export stopped.");
+		editor.project.clearExportState();
+		if (host && file) return await host.export.finish(file.token);
+		if (result.buffer) {
 			downloadBuffer({
 				buffer: result.buffer,
-				filename: `${activeProject.metadata.name}${getExportFileExtension({ format })}`,
+				filename: `${project.metadata.name}${getExportFileExtension({ format })}`,
 				mimeType: getExportMimeType({ format }),
 			});
+		}
+		return null;
+	} finally {
+		// The preview shares its canvas with the export.
+		frameTap.requestFrame();
+		if (host && file) await host.export.discard(file.token);
+	}
+}
 
+function ExportPanel({ saved, onSaved }: { saved: Saved | null; onSaved: (saved: Saved | null) => void }) {
+	const editor = useEditor();
+	const { isExporting, progress } = useEditor((e) => e.project.getExportState());
+	const gifProgress = useGifExport((state) => state.progress);
+	const [kind, setKind] = useState<ExportKind>("video");
+	const [error, setError] = useState<string | null>(null);
+
+	const showFile = (path: string) => ({ action: { label: "Show file", onClick: () => getHost()?.export.reveal(path) } });
+
+	const start = async (settings: ExportSettings, range?: TimeRange) => {
+		setError(null);
+		onSaved(null);
+		try {
+			const file = await runExport({ editor, settings, range });
+			if (!file) return;
+			onSaved(file);
+			toast.success("Export finished", showFile(file.path));
+		} catch (problem) {
 			editor.project.clearExportState();
-			onOpenChange(false);
+			setError(messageOf(problem));
 		}
 	};
 
-	const handleCancel = () => {
-		editor.project.cancelExport();
+	const startGif = async (options: { width: number; fps: number; range?: TimeRange }) => {
+		setError(null);
+		const controller = new AbortController();
+		useGifExport.setState({ stop: () => controller.abort() });
+		try {
+			const file = await exportGif({
+				editor,
+				...options,
+				onProgress: (done) => useGifExport.setState({ progress: done }),
+				signal: controller.signal,
+			});
+			if (!file?.path) return;
+			onSaved({ path: file.path, bytes: file.bytes });
+			toast.success("GIF saved", showFile(file.path));
+		} catch (problem) {
+			console.error("Couldn't make the GIF:", problem);
+			const message = messageOf(problem);
+			setError(message);
+			// The panel may be closed by now.
+			toast.error("The GIF wasn't saved", { description: message });
+		} finally {
+			useGifExport.setState({ progress: null, stop: () => {} });
+		}
 	};
 
+	const startPicture = async (format: StillFormat) => {
+		setError(null);
+		try {
+			const file = await saveFrame({ editor, format });
+			if (file?.path) toast.success("Picture saved", showFile(file.path));
+		} catch (problem) {
+			console.error("Couldn't save the picture:", problem);
+			setError(messageOf(problem));
+		}
+	};
+
+	if (isExporting) return <Running progress={progress} onCancel={() => editor.project.cancelExport()} />;
+	if (gifProgress !== null) return <Running progress={gifProgress} onCancel={() => useGifExport.getState().stop()} />;
+	if (saved) return <Finished file={saved} onAgain={() => onSaved(null)} />;
 	return (
-		<PopoverContent className="bg-background mr-4 flex w-80 flex-col p-0">
-			{exportResult && !exportResult.success ? (
-				<ExportError
-					error={exportResult.error || "Unknown error occurred"}
-					onRetry={handleExport}
+		<>
+			<div className="flex items-center justify-between gap-3">
+				<h2 className="text-sm font-semibold">Export</h2>
+				<Segmented
+					label="What to export"
+					value={kind}
+					items={KINDS}
+					onChange={(next) => {
+						setKind(next);
+						setError(null);
+					}}
 				/>
-			) : (
-				<>
-					<div className="flex items-center justify-between p-3 border-b">
-						<h3 className="font-medium text-sm">
-							{isExporting ? "Exporting project" : "Export project"}
-						</h3>
-					</div>
-
-					<div className="flex flex-col gap-4">
-						{!isExporting && (
-							<>
-								<div className="flex flex-col">
-									<Section
-										collapsible
-										defaultOpen={false}
-										showTopBorder={false}
-									>
-										<SectionHeader>
-											<SectionTitle>Format</SectionTitle>
-										</SectionHeader>
-										<SectionContent>
-											<RadioGroup
-												value={format}
-												onValueChange={(value) => {
-													if (isExportFormat(value)) {
-														setFormat(value);
-													}
-												}}
-											>
-												<div className="flex items-center space-x-2">
-													<RadioGroupItem value="mp4" id="mp4" />
-													<Label htmlFor="mp4">
-														MP4 (H.264) - Better compatibility
-													</Label>
-												</div>
-												<div className="flex items-center space-x-2">
-													<RadioGroupItem value="webm" id="webm" />
-													<Label htmlFor="webm">
-														WebM (VP9) - Smaller file size
-													</Label>
-												</div>
-											</RadioGroup>
-										</SectionContent>
-									</Section>
-
-									<Section collapsible defaultOpen={false}>
-										<SectionHeader>
-											<SectionTitle>Quality</SectionTitle>
-										</SectionHeader>
-										<SectionContent>
-											<RadioGroup
-												value={quality}
-												onValueChange={(value) => {
-													if (isExportQuality(value)) {
-														setQuality(value);
-													}
-												}}
-											>
-												<div className="flex items-center space-x-2">
-													<RadioGroupItem value="low" id="low" />
-													<Label htmlFor="low">Low - Smallest file size</Label>
-												</div>
-												<div className="flex items-center space-x-2">
-													<RadioGroupItem value="medium" id="medium" />
-													<Label htmlFor="medium">Medium - Balanced</Label>
-												</div>
-												<div className="flex items-center space-x-2">
-													<RadioGroupItem value="high" id="high" />
-													<Label htmlFor="high">High - Recommended</Label>
-												</div>
-												<div className="flex items-center space-x-2">
-													<RadioGroupItem value="very_high" id="very_high" />
-													<Label htmlFor="very_high">
-														Very high - Largest file size
-													</Label>
-												</div>
-											</RadioGroup>
-										</SectionContent>
-									</Section>
-
-									<Section collapsible defaultOpen={false}>
-										<SectionHeader>
-											<SectionTitle>Audio</SectionTitle>
-										</SectionHeader>
-										<SectionContent>
-											<div className="flex items-center space-x-2">
-												<Checkbox
-													id="include-audio"
-													checked={shouldIncludeAudio}
-													onCheckedChange={(checked) =>
-														setShouldIncludeAudio(!!checked)
-													}
-												/>
-												<Label htmlFor="include-audio">
-													Include audio in export
-												</Label>
-											</div>
-										</SectionContent>
-									</Section>
-								</div>
-
-								<div className="p-3 pt-0">
-									<Button onClick={handleExport} className="w-full gap-2">
-										<Download className="size-4" />
-										Export
-									</Button>
-								</div>
-							</>
-						)}
-
-						{isExporting && (
-							<div className="space-y-4 p-3">
-								<div className="flex flex-col gap-2">
-									<div className="flex items-center justify-between text-center">
-										<p className="text-muted-foreground text-sm">
-											{Math.round(progress * 100)}%
-										</p>
-										<p className="text-muted-foreground text-sm">100%</p>
-									</div>
-									<Progress value={progress * 100} className="w-full" />
-								</div>
-
-								<Button
-									variant="outline"
-									className="w-full rounded-md"
-									onClick={handleCancel}
-								>
-									Cancel
-								</Button>
-							</div>
-						)}
-					</div>
-				</>
-			)}
-		</PopoverContent>
+			</div>
+			{kind === "video" && <Setup error={error} onExport={start} />}
+			{kind === "gif" && <GifSetup error={error} onExport={startGif} />}
+			{kind === "picture" && <PictureSetup error={error} onExport={startPicture} />}
+		</>
 	);
 }
 
-function ExportError({
-	error,
-	onRetry,
-}: {
-	error: string;
-	onRetry: () => void;
-}) {
-	const [copied, setCopied] = useState(false);
+type ExportKind = "video" | "gif" | "picture";
 
-	const handleCopy = async () => {
-		await navigator.clipboard.writeText(error);
-		setCopied(true);
-		setTimeout(() => setCopied(false), 1000);
-	};
+const KINDS: Array<{ value: ExportKind; label: string }> = [
+	{ value: "video", label: "Video" },
+	{ value: "gif", label: "GIF" },
+	{ value: "picture", label: "Picture" },
+];
+
+const messageOf = (problem: unknown) => (problem instanceof Error ? problem.message : String(problem));
+
+function Running({ progress, onCancel }: { progress: number; onCancel: () => void }) {
+	const startedRef = useRef({ at: performance.now(), progress });
+	const elapsed = (performance.now() - startedRef.current.at) / 1000;
+	const done = progress - startedRef.current.progress;
+	const remaining = done > 0.01 && elapsed > 1.5 ? (elapsed / done) * (1 - progress) : Number.POSITIVE_INFINITY;
 
 	return (
-		<div className="space-y-4 p-3">
-			<div className="flex flex-col gap-1.5">
-				<p className="text-destructive text-sm font-medium">Export failed</p>
-				<p className="text-muted-foreground text-xs">{error}</p>
+		<div className="flex flex-col gap-4">
+			<div className="flex items-baseline justify-between">
+				<h2 className="text-sm font-semibold">Exporting</h2>
+				<span className="text-muted-foreground tabular text-xs">{formatRemaining(remaining)}</span>
 			</div>
+			<p className="tabular text-4xl font-semibold tracking-tight">{Math.floor(progress * 100)}%</p>
+			<Progress value={progress * 100} />
+			<p className="text-muted-foreground text-xs">You can close this panel. The export keeps going.</p>
+			<Button variant="secondary" onClick={onCancel}>
+				Stop export
+			</Button>
+		</div>
+	);
+}
 
+function Finished({ file, onAgain }: { file: Saved; onAgain: () => void }) {
+	return (
+		<div className="flex flex-col gap-4">
+			<div className="flex flex-col gap-1">
+				<h2 className="text-sm font-semibold">Export finished</h2>
+				<p className="text-muted-foreground text-xs break-all">{file.path}</p>
+				<p className="text-muted-foreground text-xs">{formatBytes(file.bytes)}</p>
+			</div>
 			<div className="flex gap-2">
-				<Button
-					variant="outline"
-					size="sm"
-					className="h-8 flex-1 text-xs"
-					onClick={handleCopy}
-				>
-					{copied ? <Check className="text-constructive" /> : <Copy />}
-					Copy
+				<Button className="flex-1" onClick={() => getHost()?.export.reveal(file.path)}>
+					<HugeiconsIcon icon={FolderOpenIcon} />
+					Show file
 				</Button>
-				<Button
-					variant="outline"
-					size="sm"
-					className="h-8 flex-1 text-xs"
-					onClick={onRetry}
-				>
-					<RotateCcw />
-					Retry
+				<Button variant="secondary" className="flex-1" onClick={onAgain}>
+					Export again
 				</Button>
 			</div>
 		</div>
 	);
+}
+
+const SIZES = [
+	{ value: "project", label: "Same as project" },
+	{ value: "2160", label: "4K" },
+	{ value: "1440", label: "1440p" },
+	{ value: "1080", label: "1080p" },
+	{ value: "720", label: "720p" },
+];
+const FORMATS: Array<{ value: ExportFormat; label: string }> = [
+	{ value: "mp4", label: "MP4" },
+	{ value: "mov", label: "MOV" },
+	{ value: "webm", label: "WebM" },
+	{ value: "wav", label: "WAV (sound only)" },
+	{ value: "m4a", label: "M4A (sound only)" },
+];
+const QUALITIES: Array<{ value: ExportQuality; label: string }> = [
+	{ value: "low", label: "Low" },
+	{ value: "medium", label: "Medium" },
+	{ value: "high", label: "High" },
+	{ value: "very_high", label: "Best" },
+];
+
+const sameSettings = (a: ExportSettings, b: ExportSettings) =>
+	(Object.keys(a) as Array<keyof ExportSettings>).every((key) => a[key] === b[key]);
+
+function Setup({
+	error,
+	onExport,
+}: {
+	error: string | null;
+	onExport: (settings: ExportSettings, range?: TimeRange) => void;
+}) {
+	const { settings, set } = useExportSettings();
+	const [part, setPart] = useState<"all" | "marked" | "selected">("all");
+	const [showsDetails, setShowsDetails] = useState(false);
+	const project = useEditor((e) => e.project.getActive());
+	const total = useEditor((e) => e.timeline.getTotalDuration());
+	const elements = useEditor((e) =>
+		e.timeline.getElementsWithTracks({ elements: e.selection.getSelectedElements() }).map(({ element }) => element),
+	);
+
+	const selection = useMemo(() => {
+		if (elements.length === 0) return null;
+		return {
+			start: Math.min(...elements.map((element) => element.startTime)) as MediaTime,
+			end: Math.max(...elements.map((element) => element.startTime + element.duration)) as MediaTime,
+		};
+	}, [elements]);
+	const marks = useEditor((e) => getMarks({ editor: e }));
+	const marked = markedRange({ marks, duration: total });
+	const range = (part === "marked" ? marked : part === "selected" ? selection : null) ?? undefined;
+
+	const canvas = project.settings.canvasSize;
+	const fps = frameRateToFloat(project.settings.fps);
+	const codec = codecFor(settings);
+	const size = exportSize({ canvas, shortSide: settings.shortSide });
+	const seconds = mediaTimeToSeconds({ time: (range ? range.end - range.start : total) as MediaTime });
+	const preset = EXPORT_PRESETS.find((candidate) => sameSettings(candidate.settings, settings));
+	const hasPicture = !isAudioOnly(settings.format);
+	const isWrongShape = preset?.aspect && Math.abs(canvas.width / canvas.height - preset.aspect) > 0.05;
+	const canEncode = useCanEncode({ codec, size, fps, quality: settings.quality, isNeeded: hasPicture });
+
+	return (
+		<>
+			<div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Presets">
+				{EXPORT_PRESETS.map(({ id, name, detail, settings: values }) => (
+					<button
+						key={id}
+						type="button"
+						aria-pressed={preset?.id === id}
+						onClick={() => set(values)}
+						className={cn(
+							"press bg-accent flex cursor-pointer flex-col items-start gap-0.5 rounded-xl px-3 py-2.5 text-left",
+							preset?.id === id && "ring-primary bg-primary/12 ring-[1.5px]",
+						)}
+					>
+						<span className="text-[0.8rem] font-medium">{name}</span>
+						<span className="text-muted-foreground text-[0.7rem]">{detail}</span>
+					</button>
+				))}
+			</div>
+			{isWrongShape && (
+				<p className="text-muted-foreground text-xs leading-relaxed">
+					Your canvas is {canvas.width} × {canvas.height}. {preset.aspect && preset.aspect < 1 ? "Shorts and Reels are upright" : "YouTube is wide"}: change the canvas in Settings if you want it to fill the screen.
+				</p>
+			)}
+
+			{marked && (
+				<div className="group-card text-xs">
+					<Row label="Only the marked part">
+						<Switch
+							aria-label="Only the marked part"
+							checked={part === "marked"}
+							onCheckedChange={(isOn) => setPart(isOn ? "marked" : "all")}
+						/>
+					</Row>
+				</div>
+			)}
+
+			<button
+				type="button"
+				aria-expanded={showsDetails}
+				onClick={() => setShowsDetails((shows) => !shows)}
+				className="text-primary w-fit cursor-pointer text-xs font-medium"
+			>
+				{showsDetails ? "Fewer options" : "More options"}
+			</button>
+			{showsDetails && (
+				<div className="group-card divide-border flex flex-col divide-y text-xs">
+					<Row label="Format">
+						<Picker
+							label="Format"
+							value={settings.format}
+							options={FORMATS}
+							onChange={(format) => set({ ...settings, format, codec: codecFor({ format, codec: settings.codec }) })}
+						/>
+					</Row>
+					{hasPicture && (
+						<>
+							<Row label="Codec">
+								<Picker
+									label="Codec"
+									value={codec}
+									options={FORMAT_CODECS[settings.format].map((value) => ({ value, label: CODEC_NAMES[value] }))}
+									onChange={(value) => set({ ...settings, codec: value })}
+								/>
+							</Row>
+							<Row label="Size">
+								<Picker
+									label="Size"
+									value={settings.shortSide === null ? "project" : String(settings.shortSide)}
+									options={SIZES}
+									onChange={(value) => set({ ...settings, shortSide: value === "project" ? null : Number(value) })}
+								/>
+							</Row>
+						</>
+					)}
+					{settings.format !== "wav" && (
+						<Row label="Quality">
+							<Segmented
+								label="Quality"
+								value={settings.quality}
+								items={QUALITIES}
+								onChange={(quality) => set({ ...settings, quality })}
+							/>
+						</Row>
+					)}
+					{hasPicture && (
+						<Row label="Sound">
+							<Switch
+								aria-label="Include sound"
+								checked={settings.includeAudio}
+								onCheckedChange={(includeAudio) => set({ ...settings, includeAudio })}
+							/>
+						</Row>
+					)}
+					{selection && (
+						<Row label="Only the selected clips">
+							<Switch
+								aria-label="Only the selected clips"
+								checked={part === "selected"}
+								onCheckedChange={(isOn) => setPart(isOn ? "selected" : "all")}
+							/>
+						</Row>
+					)}
+				</div>
+			)}
+
+			{error && <Problem>{error}</Problem>}
+			{canEncode === false && (
+				<Problem>This computer can't make {CODEC_NAMES[codec]} at this size. Choose H.264 or a smaller size.</Problem>
+			)}
+			<div className="flex items-center justify-between gap-3">
+				<p className="text-muted-foreground tabular text-xs leading-relaxed">
+					{hasPicture ? `${size.width} × ${size.height}, ${Math.round(fps * 100) / 100} fps` : "48 kHz stereo"}
+					<br />
+					About {formatBytes(estimateBytes({ settings, size, fps, seconds }))}
+				</p>
+				<Button disabled={total === 0 || canEncode === false} onClick={() => onExport(settings, range)}>
+					{total === 0 ? "Nothing to export" : "Export"}
+				</Button>
+			</div>
+		</>
+	);
+}
+
+function useCanEncode({
+	codec,
+	size: { width, height },
+	fps,
+	quality,
+	isNeeded,
+}: {
+	codec: ExportCodec;
+	size: { width: number; height: number };
+	fps: number;
+	quality: ExportQuality;
+	isNeeded: boolean;
+}): boolean | null {
+	const [answer, setAnswer] = useState<boolean | null>(null);
+	useEffect(() => {
+		setAnswer(null);
+		if (!isNeeded) return;
+		let isCurrent = true;
+		const bitrate = videoBitrate({ width, height, fps, quality, codec });
+		canEncodeVideo(codec, { width, height, bitrate }).then((can) => isCurrent && setAnswer(can));
+		return () => {
+			isCurrent = false;
+		};
+	}, [codec, width, height, fps, quality, isNeeded]);
+	return answer;
 }

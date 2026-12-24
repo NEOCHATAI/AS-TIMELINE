@@ -1,11 +1,16 @@
-import type { WheelEvent as ReactWheelEvent } from "react";
-import { TIMELINE_ZOOM_ANCHOR_PLAYHEAD_THRESHOLD } from "@/timeline/components/interaction";
-import { timelineTimeToPixels } from "@/timeline/pixel-utils";
+import { glideShare } from "@/timeline/controllers/smooth-scroll";
+import { getTimelinePixelsPerSecond } from "@/timeline/pixel-utils";
 import { TIMELINE_ZOOM_MAX } from "@/timeline/scale";
-import { zoomToSlider } from "@/timeline/zoom-utils";
-import type { MediaTime } from "@/wasm";
+import { prefersReducedMotion } from "@/utils/browser";
+import { type MediaTime, TICKS_PER_SECOND } from "@/wasm";
 
 type ZoomUpdater = number | ((prev: number) => number);
+
+/** A moment that stays at the same spot on screen while zooming. */
+interface Anchor {
+	seconds: number;
+	x: number;
+}
 
 export interface ZoomConfig {
 	minZoom: number;
@@ -25,29 +30,31 @@ export interface ZoomConfigRef {
 	readonly current: ZoomConfig;
 }
 
-function clampZoom({
-	zoomLevel,
-	minZoom,
-}: {
-	zoomLevel: number;
-	minZoom: number;
-}): number {
+const SAVE_DELAY_MS = 300;
+/** Close enough to the target to stop: a fifth of a percent. */
+const SETTLED = 0.002;
+/** A mouse at rest still jitters by a pixel or two. */
+const SAME_SPOT_PX = 3;
+
+function clampZoom({ zoomLevel, minZoom }: { zoomLevel: number; minZoom: number }): number {
 	return Math.max(minZoom, Math.min(TIMELINE_ZOOM_MAX, zoomLevel));
 }
 
 export class ZoomController {
 	private readonly configRef: ZoomConfigRef;
-	private readonly subscribers = new Set<() => void>();
+	private readonly subscribers = new Set<(isFrame: boolean) => void>();
 
 	private zoomLevelValue: number;
+	/** The zoom the page is laid out for right now. */
+	private laidOutZoom: number;
+	private targetZoom: number;
+	private anchor: Anchor | null = null;
+	private frame: number | null = null;
+	private lastFrameTime = 0;
 	private hasInitialized = false;
 	private hasRestoredPlayhead = false;
 	private hasRestoredScroll = false;
-	private previousZoom: number;
-	private preZoomScrollLeft = 0;
-	private prePlayheadAnchorScrollLeft = 0;
-	private isInPlayheadAnchorMode = false;
-	private scrollSaveTimeout: ReturnType<typeof setTimeout> | null = null;
+	private saveTimeout: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(deps: { configRef: ZoomConfigRef; initialZoom?: number }) {
 		this.configRef = deps.configRef;
@@ -57,11 +64,12 @@ export class ZoomController {
 			deps.initialZoom !== undefined
 				? clampZoom({ zoomLevel: deps.initialZoom, minZoom })
 				: minZoom;
-		this.previousZoom = this.zoomLevelValue;
+		this.laidOutZoom = this.zoomLevelValue;
+		this.targetZoom = this.zoomLevelValue;
 		this.hasInitialized = deps.initialZoom !== undefined;
 
 		this.setZoomLevel = this.setZoomLevel.bind(this);
-		this.handleWheel = this.handleWheel.bind(this);
+		this.glideTo = this.glideTo.bind(this);
 		this.saveScrollPosition = this.saveScrollPosition.bind(this);
 	}
 
@@ -73,55 +81,90 @@ export class ZoomController {
 		return this.zoomLevelValue;
 	}
 
-	subscribe(fn: () => void): () => void {
+	/** `isFrame` marks a change made inside an animation frame, to be drawn in it. */
+	subscribe(fn: (isFrame: boolean) => void): () => void {
 		this.subscribers.add(fn);
 		return () => this.subscribers.delete(fn);
 	}
 
 	destroy(): void {
-		if (this.scrollSaveTimeout) {
-			clearTimeout(this.scrollSaveTimeout);
-			this.scrollSaveTimeout = null;
-		}
+		this.stopGlide();
+		if (this.saveTimeout) clearTimeout(this.saveTimeout);
+		this.saveTimeout = null;
 	}
 
+	/** Changes the zoom at once: dragging the slider, limits, loading a project. */
 	setZoomLevel(zoomLevelOrUpdater: ZoomUpdater): void {
-		const scrollElement = this.config.getTracksScrollEl();
-		if (scrollElement) {
-			this.preZoomScrollLeft = scrollElement.scrollLeft;
-		}
-
-		const nextZoomRaw =
-			typeof zoomLevelOrUpdater === "function"
-				? zoomLevelOrUpdater(this.zoomLevelValue)
-				: zoomLevelOrUpdater;
-		const nextZoom = clampZoom({
-			zoomLevel: nextZoomRaw,
-			minZoom: this.config.minZoom,
-		});
+		this.stopGlide();
+		const nextZoom = this.resolve(zoomLevelOrUpdater, this.zoomLevelValue);
+		this.targetZoom = nextZoom;
 		if (nextZoom === this.zoomLevelValue) return;
-
+		this.anchor = this.findAnchor();
 		this.zoomLevelValue = nextZoom;
-		this.notify();
+		this.notify(false);
 	}
 
-	handleWheel(event: ReactWheelEvent): void {
-		const isZoomGesture = event.ctrlKey || event.metaKey;
-		const isHorizontalScrollGesture =
-			event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY);
+	/**
+	 * Eases to a zoom, keeping one moment still: the one under the mouse when
+	 * `clientX` is given, else the playhead, else the middle of the view.
+	 */
+	glideTo(
+		zoomLevelOrUpdater: ZoomUpdater,
+		{ clientX, anchor }: { clientX?: number; anchor?: Anchor } = {},
+	): void {
+		this.targetZoom = this.resolve(zoomLevelOrUpdater, this.targetZoom);
+		const next = anchor ?? this.findAnchor(clientX);
+		const isSameSpot =
+			this.frame !== null && this.anchor && next && Math.abs(this.anchor.x - next.x) <= SAME_SPOT_PX;
+		if (!isSameSpot) this.anchor = next;
 
-		if (isHorizontalScrollGesture) {
+		if (prefersReducedMotion()) {
+			this.zoomLevelValue = this.targetZoom;
+			this.notify(false);
 			return;
 		}
+		if (this.frame !== null) return;
+		this.lastFrameTime = performance.now();
+		this.frame = requestAnimationFrame(this.step);
+	}
 
-		if (isZoomGesture) {
-			const normalizedDelta =
-				event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
-			const cappedDelta =
-				Math.sign(normalizedDelta) * Math.min(Math.abs(normalizedDelta), 30);
-			const zoomFactor = Math.exp(-cappedDelta / 300);
-			this.setZoomLevel((prev) => prev * zoomFactor);
+	private step = (now: number): void => {
+		const gap = Math.log(this.targetZoom / this.zoomLevelValue);
+		const share = glideShare(now - this.lastFrameTime);
+		this.lastFrameTime = now;
+		const isDone = Math.abs(gap) < SETTLED;
+		this.frame = isDone ? null : requestAnimationFrame(this.step);
+		this.zoomLevelValue = isDone ? this.targetZoom : this.zoomLevelValue * Math.exp(gap * share);
+		this.notify(true);
+	};
+
+	private stopGlide(): void {
+		if (this.frame !== null) cancelAnimationFrame(this.frame);
+		this.frame = null;
+	}
+
+	private resolve(next: ZoomUpdater, previous: number): number {
+		return clampZoom({
+			zoomLevel: typeof next === "function" ? next(previous) : next,
+			minZoom: this.config.minZoom,
+		});
+	}
+
+	private findAnchor(clientX?: number): Anchor | null {
+		const scroller = this.config.getTracksScrollEl();
+		if (!scroller) return null;
+		const pixelsPerSecond = getTimelinePixelsPerSecond({ zoomLevel: this.laidOutZoom });
+		const { scrollLeft, clientWidth } = scroller;
+
+		let x: number;
+		if (clientX !== undefined) {
+			x = Math.max(0, Math.min(clientWidth, clientX - scroller.getBoundingClientRect().left));
+		} else {
+			const playheadSeconds = this.config.getCurrentPlayheadTime() / TICKS_PER_SECOND;
+			const playheadX = playheadSeconds * pixelsPerSecond - scrollLeft;
+			x = playheadX >= 0 && playheadX <= clientWidth ? playheadX : clientWidth / 2;
 		}
+		return { seconds: (scrollLeft + x) / pixelsPerSecond, x };
 	}
 
 	reconcileInitialAndMinZoom({
@@ -136,104 +179,42 @@ export class ZoomController {
 			this.setZoomLevel(clampZoom({ zoomLevel: initialZoom, minZoom }));
 			return;
 		}
-
-		if (this.zoomLevelValue < minZoom) {
-			this.setZoomLevel(minZoom);
-		}
+		if (this.zoomLevelValue < minZoom) this.setZoomLevel(minZoom);
 	}
 
+	/** After the page took on a new zoom, scrolls so the anchor hasn't moved. */
 	applyZoomLayout(zoomLevel: number): void {
-		const previousZoom = this.previousZoom;
-		if (previousZoom === zoomLevel) return;
+		if (this.laidOutZoom === zoomLevel) return;
+		this.laidOutZoom = zoomLevel;
 
-		const scrollElement = this.config.getTracksScrollEl();
-		if (!scrollElement) {
-			this.previousZoom = zoomLevel;
-			return;
-		}
-
-		const currentScrollLeft = this.preZoomScrollLeft;
-		const playheadTime = this.config.getCurrentPlayheadTime();
-		const sliderPercent = zoomToSlider({
-			zoomLevel,
-			minZoom: this.config.minZoom,
-		});
-		const previousSliderPercent = zoomToSlider({
-			zoomLevel: previousZoom,
-			minZoom: this.config.minZoom,
-		});
-		const isCrossingThresholdUp =
-			previousSliderPercent < TIMELINE_ZOOM_ANCHOR_PLAYHEAD_THRESHOLD &&
-			sliderPercent >= TIMELINE_ZOOM_ANCHOR_PLAYHEAD_THRESHOLD;
-		const isCrossingThresholdDown =
-			previousSliderPercent >= TIMELINE_ZOOM_ANCHOR_PLAYHEAD_THRESHOLD &&
-			sliderPercent < TIMELINE_ZOOM_ANCHOR_PLAYHEAD_THRESHOLD;
-
-		const syncScroll = (scrollLeft: number) => {
-			scrollElement.scrollLeft = scrollLeft;
+		const scroller = this.config.getTracksScrollEl();
+		if (!scroller) return;
+		if (this.anchor) {
+			const left =
+				this.anchor.seconds * getTimelinePixelsPerSecond({ zoomLevel }) - this.anchor.x;
+			scroller.scrollLeft = Math.max(0, left);
 			const ruler = this.config.getRulerScrollEl();
-			if (ruler) {
-				ruler.scrollLeft = scrollLeft;
-			}
-		};
-
-		const clampScrollLeft = (scrollLeft: number) => {
-			const maxScrollLeft =
-				scrollElement.scrollWidth - scrollElement.clientWidth;
-			return Math.max(0, Math.min(maxScrollLeft, scrollLeft));
-		};
-
-		if (isCrossingThresholdUp) {
-			this.prePlayheadAnchorScrollLeft = currentScrollLeft;
-			this.isInPlayheadAnchorMode = true;
+			if (ruler) ruler.scrollLeft = scroller.scrollLeft;
 		}
-
-		if (sliderPercent >= TIMELINE_ZOOM_ANCHOR_PLAYHEAD_THRESHOLD) {
-			const playheadPixelsBefore = timelineTimeToPixels({
-				time: playheadTime,
-				zoomLevel: previousZoom,
-			});
-			const playheadPixelsAfter = timelineTimeToPixels({
-				time: playheadTime,
-				zoomLevel,
-			});
-			const viewportOffset = playheadPixelsBefore - currentScrollLeft;
-			const nextScrollLeft = playheadPixelsAfter - viewportOffset;
-			syncScroll(clampScrollLeft(nextScrollLeft));
-		} else if (isCrossingThresholdDown && this.isInPlayheadAnchorMode) {
-			syncScroll(clampScrollLeft(this.prePlayheadAnchorScrollLeft));
-			this.isInPlayheadAnchorMode = false;
-		}
-
-		this.previousZoom = zoomLevel;
-
-		this.config.setTimelineViewState({
-			zoomLevel,
-			scrollLeft: scrollElement.scrollLeft,
-			playheadTime,
-		});
+		if (this.frame === null) this.anchor = null;
+		this.saveScrollPosition();
 	}
 
 	saveScrollPosition(): void {
-		if (this.scrollSaveTimeout) {
-			clearTimeout(this.scrollSaveTimeout);
-		}
-
-		this.scrollSaveTimeout = setTimeout(() => {
+		if (this.saveTimeout) clearTimeout(this.saveTimeout);
+		this.saveTimeout = setTimeout(() => {
+			this.saveTimeout = null;
 			const scrollElement = this.config.getTracksScrollEl();
 			if (!scrollElement) return;
-
 			this.config.setTimelineViewState({
 				zoomLevel: this.zoomLevelValue,
 				scrollLeft: scrollElement.scrollLeft,
 				playheadTime: this.config.getCurrentPlayheadTime(),
 			});
-		}, 300);
+		}, SAVE_DELAY_MS);
 	}
 
-	restoreInitialScrollIfNeeded(
-		initialScrollLeft?: number,
-	): (() => void) | undefined {
+	restoreInitialScrollIfNeeded(initialScrollLeft?: number): (() => void) | undefined {
 		if (initialScrollLeft === undefined) return;
 		if (this.hasRestoredScroll) return;
 
@@ -243,11 +224,9 @@ export class ZoomController {
 		const restoreScroll = () => {
 			scrollElement.scrollLeft = initialScrollLeft;
 			const ruler = this.config.getRulerScrollEl();
-			if (ruler) {
-				ruler.scrollLeft = initialScrollLeft;
-			}
+			if (ruler) ruler.scrollLeft = initialScrollLeft;
 			this.hasRestoredScroll = true;
-			this.preZoomScrollLeft = initialScrollLeft;
+			this.anchor = null;
 		};
 
 		if (scrollElement.scrollWidth > 0) {
@@ -273,29 +252,7 @@ export class ZoomController {
 		this.config.seek(initialPlayheadTime);
 	}
 
-	bindPreventBrowserZoom(): () => void {
-		const preventZoom = (event: WheelEvent) => {
-			const isZoomKeyPressed = event.ctrlKey || event.metaKey;
-			const container = this.config.getContainerEl();
-			const isInContainer = container?.contains(event.target as Node) ?? false;
-			if (isZoomKeyPressed && isInContainer) {
-				event.preventDefault();
-			}
-		};
-
-		document.addEventListener("wheel", preventZoom, {
-			passive: false,
-			capture: true,
-		});
-
-		return () => {
-			document.removeEventListener("wheel", preventZoom, { capture: true });
-		};
-	}
-
-	private notify(): void {
-		for (const fn of this.subscribers) {
-			fn();
-		}
+	private notify(isFrame: boolean): void {
+		for (const fn of this.subscribers) fn(isFrame);
 	}
 }

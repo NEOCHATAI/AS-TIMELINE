@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useMemo, useRef, useEffect, useCallback, type CSSProperties } from "react";
+import { useState, useMemo, useRef, useEffect, useCallback, useSyncExternalStore, type CSSProperties } from "react";
+import { toast } from "sonner";
 import { List, type RowComponentProps } from "react-window";
 import {
 	Popover,
@@ -10,18 +11,18 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { loadFullFont } from "@/fonts/google-fonts";
+import { installFonts, isMyFont, listMyFonts, removeMyFont, subscribeMyFonts } from "@/fonts/my-fonts";
 import { SYSTEM_FONTS } from "@/fonts/system-fonts";
 import type { FontAtlas, FontAtlasEntry } from "@/fonts/types";
 import { useFontAtlas } from "@/fonts/use-font-atlas";
 import { cn } from "@/utils/ui";
-import { ChevronDown, Search } from "lucide-react";
+import { ChevronDown, Search, X } from "lucide-react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { TextIcon } from "@hugeicons/core-free-icons";
 
 const FONT_TABS = [
 	{ key: "all", label: "All fonts" },
 	{ key: "my-fonts", label: "My fonts" },
-	{ key: "favorites", label: "Favorites" },
 ] as const;
 
 type FontTab = (typeof FONT_TABS)[number]["key"];
@@ -49,11 +50,38 @@ export function FontPicker({
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	const { atlas, status, fontNames, retry: handleRetry } = useFontAtlas({ open });
 
+	const myFonts = useSyncExternalStore(subscribeMyFonts, listMyFonts, listMyFonts);
+
 	const filteredFonts = useMemo(() => {
-		if (!search) return fontNames;
+		const names = activeTab === "my-fonts" ? [...myFonts] : [...myFonts, ...fontNames.filter((name) => !myFonts.includes(name))];
+		if (!search) return names;
 		const query = search.toLowerCase();
-		return fontNames.filter((name) => name.toLowerCase().includes(query));
-	}, [fontNames, search]);
+		return names.filter((name) => name.toLowerCase().includes(query));
+	}, [fontNames, myFonts, activeTab, search]);
+
+	const addFonts = () => {
+		const input = document.createElement("input");
+		input.type = "file";
+		input.accept = ".ttf,.otf,.woff,.woff2";
+		input.multiple = true;
+		input.onchange = async () => {
+			const { families, failed } = await installFonts(Array.from(input.files ?? []));
+			if (families.length > 0) toast.success(families.length === 1 ? `Added ${families[0]}` : `Added ${families.length} fonts`);
+			for (const { name, reason } of failed) toast.error(`${name} wasn't added`, { description: `${reason[0].toUpperCase()}${reason.slice(1)}.` });
+			if (families.length === 1) onValueChange?.(families[0]);
+		};
+		input.click();
+	};
+
+	const removeFont = async (family: string) => {
+		try {
+			await removeMyFont(family);
+			toast.success(`Removed ${family}`, { description: "Titles that use it show another font until you add it again." });
+		} catch (error) {
+			console.error("Font not removed:", error);
+			toast.error(`${family} wasn't removed`);
+		}
+	};
 
 	const listHeight = Math.min(
 		MAX_LIST_HEIGHT,
@@ -62,7 +90,7 @@ export function FontPicker({
 
 	const handleSelect = useCallback(
 		async ({ family }: { family: string }) => {
-			if (!SYSTEM_FONTS.has(family)) {
+			if (!SYSTEM_FONTS.has(family) && !isMyFont(family)) {
 				try {
 					await loadFullFont({ family });
 				} catch {
@@ -159,9 +187,20 @@ export function FontPicker({
 						</Button>
 					</div>
 				)}
+				{activeTab === "my-fonts" && (
+					<div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+						<span className="text-muted-foreground text-xs">
+							{myFonts.length === 0 ? "Use your own font files" : `${myFonts.length} added`}
+						</span>
+						<Button variant="outline" size="sm" className="h-7 text-xs" onClick={addFonts}>
+							Add fonts
+						</Button>
+					</div>
+				)}
 				{status === "idle" &&
 					fontNames.length > 0 &&
-					filteredFonts.length === 0 && (
+					filteredFonts.length === 0 &&
+					(search !== "" || activeTab === "all") && (
 						<div className="py-6 text-center text-sm text-muted-foreground">
 							No fonts found.
 						</div>
@@ -177,6 +216,7 @@ export function FontPicker({
 							filteredFonts,
 							selectedFont: defaultValue,
 							onFontSelect: handleSelect,
+							onRemove: activeTab === "my-fonts" ? removeFont : undefined,
 						}}
 						style={{ height: listHeight, width: LIST_WIDTH }}
 					/>
@@ -212,6 +252,7 @@ type FontRowProps = {
 	filteredFonts: string[];
 	selectedFont: string | undefined;
 	onFontSelect: (params: { family: string }) => void;
+	onRemove?: (family: string) => void;
 };
 
 function FontRow({
@@ -221,18 +262,20 @@ function FontRow({
 	filteredFonts,
 	selectedFont,
 	onFontSelect,
+	onRemove,
 }: RowComponentProps<FontRowProps>) {
 	const fontName = filteredFonts[index];
 	const entry = atlas.fonts[fontName];
 	const isSelected = fontName === selectedFont;
-	const isSystemFont = SYSTEM_FONTS.has(fontName);
+	const isSystemFont = SYSTEM_FONTS.has(fontName) || isMyFont(fontName) || !entry;
 
-	return (
+	const row = (
 		<button
 			type="button"
-			style={style as CSSProperties}
+			style={onRemove ? undefined : (style as CSSProperties)}
 			className={cn(
-				"flex w-full cursor-pointer items-center gap-2 px-3 outline-hidden hover:bg-popover-hover",
+				"flex w-full min-w-0 cursor-pointer items-center gap-2 px-3 outline-hidden hover:bg-popover-hover focus-visible:bg-popover-hover",
+				onRemove && "h-full flex-1",
 				isSelected && "bg-popover-hover",
 			)}
 			onClick={() => onFontSelect({ family: fontName })}
@@ -254,5 +297,21 @@ function FontRow({
 				)}
 			</div>
 		</button>
+	);
+	if (!onRemove) return row;
+	return (
+		<div style={style as CSSProperties} className="flex items-center pr-2">
+			{row}
+			<Button
+				variant="ghost"
+				size="icon"
+				className="size-7 shrink-0"
+				aria-label={`Remove ${fontName}`}
+				title="Remove this font"
+				onClick={() => onRemove(fontName)}
+			>
+				<X className="size-3.5" />
+			</Button>
+		</div>
 	);
 }

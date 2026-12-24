@@ -1,10 +1,12 @@
 import {
+	getClipTimeAtSourceTime,
 	getSourceSpanAtClipTime,
+	getSourceTimeAtClipTime,
 	getTimelineDurationForSourceSpan,
+	moveRetimeStart,
 } from "@/retime";
 import {
 	addMediaTime,
-	clampMediaTime,
 	maxMediaTime,
 	type MediaTime,
 	mediaTime,
@@ -15,7 +17,9 @@ import {
 	TICKS_PER_SECOND,
 	ZERO_MEDIA_TIME,
 } from "@/wasm";
+import type { FrameRate } from "opencut-wasm";
 import type {
+	ComputeEdgeResizeArgs,
 	ComputeGroupResizeArgs,
 	GroupResizeMember,
 	GroupResizeResult,
@@ -29,54 +33,38 @@ export function computeGroupResize({
 	deltaTime,
 	fps,
 }: ComputeGroupResizeArgs): GroupResizeResult {
-	if (members.length === 0) {
+	return computeEdgeResize({ edges: members.map((member) => ({ member, side })), deltaTime, fps });
+}
+
+/**
+ * Moves clip edges together, each on its own side. The end of one clip and the
+ * start of the next make a roll; the edges around a clip that slides make a slide.
+ */
+export function computeEdgeResize({
+	edges,
+	deltaTime,
+	fps,
+	limits,
+}: ComputeEdgeResizeArgs): GroupResizeResult {
+	if (edges.length === 0 && !limits) {
 		return { deltaTime: ZERO_MEDIA_TIME, updates: [] };
 	}
 
 	const minDuration = mediaTime({
 		ticks: Math.round((TICKS_PER_SECOND * fps.denominator) / fps.numerator),
 	});
-	let minimumDeltaTime = getMinimumAllowedDeltaTime({
-		member: members[0],
-		side,
-		minDuration,
-	});
-	let maximumDeltaTime = getMaximumAllowedDeltaTime({
-		member: members[0],
-		side,
-		minDuration,
-	});
-
-	for (const member of members.slice(1)) {
-		minimumDeltaTime = maxMediaTime({
-			a: minimumDeltaTime,
-			b: getMinimumAllowedDeltaTime({
-				member,
-				side,
-				minDuration,
-			}),
-		});
-		const memberMaximum = getMaximumAllowedDeltaTime({
-			member,
-			side,
-			minDuration,
-		});
+	let minimumDeltaTime = limits?.min ?? null;
+	let maximumDeltaTime = limits?.max ?? null;
+	for (const { member, side } of edges) {
+		const memberMinimum = getMinimumAllowedDeltaTime({ member, side, minDuration });
+		const memberMaximum = getMaximumAllowedDeltaTime({ member, side, minDuration });
+		minimumDeltaTime =
+			minimumDeltaTime === null ? memberMinimum : maxMediaTime({ a: minimumDeltaTime, b: memberMinimum });
 		if (memberMaximum !== null) {
 			maximumDeltaTime =
-				maximumDeltaTime === null
-					? memberMaximum
-					: minMediaTime({ a: maximumDeltaTime, b: memberMaximum });
+				maximumDeltaTime === null ? memberMaximum : minMediaTime({ a: maximumDeltaTime, b: memberMaximum });
 		}
 	}
-
-	const clampedDeltaTime =
-		maximumDeltaTime === null
-			? maxMediaTime({ a: minimumDeltaTime, b: deltaTime })
-			: clampMediaTime({
-					time: deltaTime,
-					min: minimumDeltaTime,
-					max: maximumDeltaTime,
-				});
 
 	// Snap the drag delta to a frame exactly once, then derive every patch
 	// field from that single snapped value. This keeps the invariant
@@ -85,32 +73,38 @@ export function computeGroupResize({
 	// so the rounding cancels by construction. Per-field rounding (the old
 	// approach) couldn't preserve this because the individual rounds don't
 	// compose when `sourceDuration` isn't frame-aligned.
-	const snappedDeltaTime = mediaTime({
-		ticks: roundFrameTicks({ ticks: clampedDeltaTime, fps }),
-	});
-	// Re-clamp after rounding. Bounds derived from other elements are
-	// frame-aligned, so this is normally a no-op; at the source-extent limit
-	// the bound may not be frame-aligned, and honouring the bound takes
-	// precedence over frame alignment (you can't extend past real content).
-	const finalDeltaTime =
-		maximumDeltaTime === null
-			? maxMediaTime({ a: minimumDeltaTime, b: snappedDeltaTime })
-			: clampMediaTime({
-					time: snappedDeltaTime,
-					min: minimumDeltaTime,
-					max: maximumDeltaTime,
-				});
+	const finalDeltaTime = clampToFrame({ deltaTime, min: minimumDeltaTime, max: maximumDeltaTime, fps });
 
 	return {
-		deltaTime: Object.is(finalDeltaTime, -0) ? ZERO_MEDIA_TIME : finalDeltaTime,
-		updates: members.map((member) =>
-			buildResizeUpdate({
-				member,
-				side,
-				deltaTime: finalDeltaTime,
-			}),
-		),
+		deltaTime: finalDeltaTime,
+		updates: edges.map(({ member, side }) => buildResizeUpdate({ member, side, deltaTime: finalDeltaTime })),
 	};
+}
+
+/**
+ * The nearest whole frame within the limits. Bounds that come from other clips
+ * are on a frame already; at the end of the source the bound may not be, and
+ * then the bound wins, because there is nothing to show past real content.
+ * Staying put is always allowed, also for a clip that is a tick over its limit.
+ */
+export function clampToFrame({
+	deltaTime,
+	min,
+	max,
+	fps,
+}: {
+	deltaTime: MediaTime;
+	min: MediaTime | null;
+	max: MediaTime | null;
+	fps: FrameRate;
+}): MediaTime {
+	const clamp = (time: MediaTime): MediaTime => {
+		if (min !== null && time < min) return minMediaTime({ a: min, b: ZERO_MEDIA_TIME });
+		if (max !== null && time > max) return maxMediaTime({ a: max, b: ZERO_MEDIA_TIME });
+		return time;
+	};
+	const snapped = clamp(roundMediaTime({ time: roundFrameTicks({ ticks: clamp(deltaTime), fps }) }));
+	return Object.is(snapped, -0) ? ZERO_MEDIA_TIME : snapped;
 }
 
 function buildResizeUpdate({
@@ -124,6 +118,7 @@ function buildResizeUpdate({
 }): GroupResizeUpdate {
 	const sourceDelta = getSourceDeltaForClipDelta({
 		member,
+		side,
 		clipDelta: deltaTime,
 	});
 
@@ -139,6 +134,7 @@ function buildResizeUpdate({
 			trimEnd: member.trimEnd,
 			startTime: addMediaTime({ a: member.startTime, b: deltaTime }),
 			duration: subMediaTime({ a: member.duration, b: deltaTime }),
+			...(member.retime?.curve && { retime: moveRetimeStart({ retime: member.retime, sourceDelta }) }),
 		},
 		};
 	}
@@ -177,6 +173,11 @@ function getMinimumAllowedDeltaTime({
 			: subMediaTime({ a: ZERO_MEDIA_TIME, b: member.startTime });
 	if (member.sourceDuration == null) {
 		return leftNeighborFloor;
+	}
+
+	if (member.retime?.curve) {
+		const reach = getClipTimeAtSourceTime({ sourceTime: -member.trimStart, retime: member.retime });
+		return maxMediaTime({ a: leftNeighborFloor, b: mediaTime({ ticks: Math.ceil(reach) }) });
 	}
 
 	const maximumSourceExtension = subMediaTime({
@@ -241,13 +242,22 @@ function getMaximumAllowedDeltaTime({
 
 function getSourceDeltaForClipDelta({
 	member,
+	side,
 	clipDelta,
 }: {
 	member: GroupResizeMember;
+	side: ResizeSide;
 	clipDelta: MediaTime;
 }): MediaTime {
-	if (!member.retime) {
+	const { retime } = member;
+	if (!retime) {
 		return clipDelta;
+	}
+
+	if (retime.curve) {
+		const at = (clipTime: number) => getSourceTimeAtClipTime({ clipTime, retime });
+		const edge = side === "left" ? 0 : member.duration;
+		return roundMediaTime({ time: at(edge + clipDelta) - at(edge) });
 	}
 
 	const sourceDelta =

@@ -8,10 +8,21 @@ import {
 	measureTextBlock,
 	setCanvasLetterSpacing,
 } from "./layout";
+import { fallbackFamilies } from "./font-loading";
 import { FONT_SIZE_SCALE_REFERENCE } from "./typography";
+import { wrapText } from "./wrap";
 
 export type TextAlign = "left" | "center" | "right";
-export type TextFontWeight = "normal" | "bold";
+export type TextFontWeight =
+	| "100"
+	| "200"
+	| "300"
+	| "normal"
+	| "500"
+	| "600"
+	| "bold"
+	| "800"
+	| "900";
 export type TextFontStyle = "normal" | "italic";
 export type TextDecoration = "none" | "underline" | "line-through";
 
@@ -25,6 +36,10 @@ export interface TextLayoutParams {
 	textDecoration?: TextDecoration;
 	letterSpacing?: number;
 	lineHeight?: number;
+	allCaps?: boolean;
+	/** Pixels to wrap at; 0 keeps only the text's own line breaks. */
+	boxWidth?: number;
+	verticalAlign?: "top" | "middle" | "bottom";
 }
 
 export interface ResolvedTextLayout {
@@ -68,7 +83,10 @@ export function buildTextFontString({
 	fontStyle: TextFontStyle;
 	scaledFontSize: number;
 }): string {
-	return `${fontStyle} ${fontWeight} ${scaledFontSize}px ${quoteFontFamily({ fontFamily })}, sans-serif`;
+	const families = [fontFamily, ...fallbackFamilies({ fontFamily })]
+		.map((family) => quoteFontFamily({ fontFamily: family }))
+		.join(", ");
+	return `${fontStyle} ${fontWeight} ${scaledFontSize}px ${families}, sans-serif`;
 }
 
 export function resolveTextLayout({
@@ -80,7 +98,6 @@ export function resolveTextLayout({
 }): ResolvedTextLayout {
 	const scaledFontSize =
 		text.fontSize * (canvasHeight / FONT_SIZE_SCALE_REFERENCE);
-	const fontWeight = text.fontWeight === "bold" ? "bold" : "normal";
 	const fontStyle = text.fontStyle === "italic" ? "italic" : "normal";
 	const letterSpacing = text.letterSpacing ?? DEFAULTS.text.letterSpacing;
 	const lineHeightPx =
@@ -91,7 +108,7 @@ export function resolveTextLayout({
 		scaledFontSize,
 		fontString: buildTextFontString({
 			fontFamily: text.fontFamily,
-			fontWeight,
+			fontWeight: text.fontWeight,
 			fontStyle,
 			scaledFontSize,
 		}),
@@ -113,7 +130,9 @@ export function measureTextLayout({
 	ctx: TextCanvasContext;
 }): MeasuredTextLayout {
 	const resolvedLayout = resolveTextLayout({ text, canvasHeight });
-	const lines = text.content.split("\n");
+	const content = text.allCaps
+		? text.content.toLocaleUpperCase()
+		: text.content;
 
 	ctx.save();
 	ctx.font = resolvedLayout.fontString;
@@ -122,12 +141,21 @@ export function measureTextLayout({
 		ctx,
 		letterSpacingPx: resolvedLayout.letterSpacing,
 	});
+	const lines =
+		text.boxWidth && text.boxWidth > 0
+			? wrapText({
+					text: content,
+					maxWidth: text.boxWidth,
+					measure: (line) => ctx.measureText(line).width,
+				})
+			: content.split("\n");
 	const lineMetrics = lines.map((line) => ctx.measureText(line));
 	ctx.restore();
 
 	const block = measureTextBlock({
 		lineMetrics,
 		lineHeightPx: resolvedLayout.lineHeightPx,
+		verticalAlign: text.verticalAlign,
 	});
 
 	return {
@@ -136,6 +164,64 @@ export function measureTextLayout({
 		lineMetrics,
 		block,
 	};
+}
+
+/** Middle of a line, from the text's anchor. */
+export function getLineY({
+	layout,
+	index,
+}: {
+	layout: MeasuredTextLayout;
+	index: number;
+}): number {
+	return (
+		index * layout.lineHeightPx -
+		layout.block.visualCenterOffset +
+		(layout.block.originY ?? 0)
+	);
+}
+
+/** The box behind the text, or null when it has none. */
+export function resolveBackgroundBox({
+	layout,
+	background,
+	backgroundColor,
+}: {
+	layout: MeasuredTextLayout;
+	background?: ResolvedTextBackgroundLike | null;
+	backgroundColor?: string;
+}): {
+	left: number;
+	top: number;
+	width: number;
+	height: number;
+	radius: number;
+} | null {
+	if (
+		!background?.enabled ||
+		!backgroundColor ||
+		backgroundColor === "transparent" ||
+		layout.lines.length === 0
+	) {
+		return null;
+	}
+	const rect = getTextBackgroundRect({
+		textAlign: layout.textAlign,
+		block: layout.block,
+		background: {
+			...background,
+			color: backgroundColor,
+		},
+		fontSizeRatio: layout.fontSizeRatio,
+	});
+	if (!rect) return null;
+	const p =
+		clamp({
+			value: background.cornerRadius,
+			min: CORNER_RADIUS_MIN,
+			max: CORNER_RADIUS_MAX,
+		}) / 100;
+	return { ...rect, radius: (Math.min(rect.width, rect.height) / 2) * p };
 }
 
 export function drawMeasuredTextLayout({
@@ -159,46 +245,17 @@ export function drawMeasuredTextLayout({
 	ctx.fillStyle = textColor;
 	setCanvasLetterSpacing({ ctx, letterSpacingPx: layout.letterSpacing });
 
-	if (
-		background?.enabled &&
-		backgroundColor &&
-		backgroundColor !== "transparent" &&
-		layout.lines.length > 0
-	) {
-		const backgroundRect = getTextBackgroundRect({
-			textAlign: layout.textAlign,
-			block: layout.block,
-			background: {
-				...background,
-				color: backgroundColor,
-			},
-			fontSizeRatio: layout.fontSizeRatio,
-		});
-		if (backgroundRect) {
-			const p =
-				clamp({
-					value: background.cornerRadius,
-					min: CORNER_RADIUS_MIN,
-					max: CORNER_RADIUS_MAX,
-				}) / 100;
-			const radius =
-				(Math.min(backgroundRect.width, backgroundRect.height) / 2) * p;
-			ctx.fillStyle = backgroundColor;
-			ctx.beginPath();
-			ctx.roundRect(
-				backgroundRect.left,
-				backgroundRect.top,
-				backgroundRect.width,
-				backgroundRect.height,
-				radius,
-			);
-			ctx.fill();
-			ctx.fillStyle = textColor;
-		}
+	const box = resolveBackgroundBox({ layout, background, backgroundColor });
+	if (box && backgroundColor) {
+		ctx.fillStyle = backgroundColor;
+		ctx.beginPath();
+		ctx.roundRect(box.left, box.top, box.width, box.height, box.radius);
+		ctx.fill();
+		ctx.fillStyle = textColor;
 	}
 
 	for (let index = 0; index < layout.lines.length; index++) {
-		const lineY = index * layout.lineHeightPx - layout.block.visualCenterOffset;
+		const lineY = getLineY({ layout, index });
 		ctx.fillText(layout.lines[index], 0, lineY);
 		drawTextDecoration({
 			ctx,
@@ -235,7 +292,7 @@ export function strokeMeasuredTextLayout({
 	setCanvasLetterSpacing({ ctx, letterSpacingPx: layout.letterSpacing });
 
 	for (let index = 0; index < layout.lines.length; index++) {
-		const lineY = index * layout.lineHeightPx - layout.block.visualCenterOffset;
+		const lineY = getLineY({ layout, index });
 		ctx.strokeText(layout.lines[index], 0, lineY);
 	}
 }

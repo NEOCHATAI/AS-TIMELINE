@@ -6,6 +6,11 @@ import { formatLinearRgba, parseColorToLinearRgba } from "@/params";
 import type { ParamValue } from "@/params";
 import { isCompositeChannelData, isLeafChannelData } from "./channel-data";
 import {
+	getKeyframedValueAtTime,
+	hasExpression,
+	resolveExpressionValue,
+} from "./expression-channel";
+import {
 	getChannelValueAtTime,
 	isScalarChannel,
 } from "./interpolation";
@@ -86,17 +91,43 @@ export function resolveAnimationPathValueAtTime({
 	localTime: number;
 	fallbackValue: ParamValue;
 }): ParamValue {
+	const value = resolveValueBeforeExpression({
+		animations,
+		propertyPath,
+		localTime,
+		fallbackValue,
+	});
+	const channel = animations?.[propertyPath];
+	return typeof value === "number" && hasExpression(channel)
+		? resolveExpressionValue({ channel, propertyPath, localTime, value })
+		: value;
+}
+
+/** What the keyframes, or else the plain setting, give: the part a person edits when there is a formula on top. */
+export function resolveValueBeforeExpression({
+	animations,
+	propertyPath,
+	localTime,
+	fallbackValue,
+}: {
+	animations: ElementAnimations | undefined;
+	propertyPath: AnimationPath;
+	localTime: number;
+	fallbackValue: ParamValue;
+}): ParamValue {
 	const data = animations?.[propertyPath];
 	if (!data) {
 		return fallbackValue;
 	}
 	if (isLeafChannelData(data)) {
 		if (typeof fallbackValue === "number") {
-			return getChannelValueAtTime({
-				channel: isScalarChannel(data) ? data : undefined,
-				time: localTime,
-				fallbackValue,
-			});
+			return isScalarChannel(data)
+				? getKeyframedValueAtTime({
+						channel: data,
+						time: localTime,
+						fallbackValue,
+					})
+				: fallbackValue;
 		}
 		if (typeof fallbackValue === "string" || typeof fallbackValue === "boolean") {
 			return getChannelValueAtTime({

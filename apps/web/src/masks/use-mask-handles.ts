@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePreviewViewport } from "@/preview/components/preview-viewport";
 import { useEditor } from "@/editor/use-editor";
+import { editedClips } from "@/editing/links";
 import { useShiftKey } from "@/hooks/use-shift-key";
 import { getMaskDefinition } from "@/masks";
-import { appendPointToFreeformPathMask } from "@/masks/freeform/definition";
+import { activeMaskOf, useActiveMask } from "@/masks/active-mask";
+import { filmedMoment, maskAt } from "@/masks/follow-path";
+import {
+	appendPointToFreeformPathMask,
+	insertPointOnFreeformSegment,
+} from "@/masks/freeform/definition";
 import {
 	getVisibleElementsWithBounds,
 	type ElementBounds,
@@ -113,10 +119,13 @@ export function useMaskHandles({
 	const canvasSize = useEditor(
 		(e) => e.project.getActive().settings.canvasSize,
 	);
-	const selectedElements = useEditor((e) => e.selection.getSelectedElements());
+	const selection = useEditor((e) => e.selection.getSelectedElements());
+	const selectedElements = editedClips({ tracks, selected: selection });
 	const selectedMaskPointSelection = useEditor((e) =>
 		e.selection.getSelectedMaskPointSelection(),
 	);
+
+	const chosenMasks = useActiveMask(({ chosen }) => chosen);
 
 	const elementsWithBounds = getVisibleElementsWithBounds({
 		tracks,
@@ -136,21 +145,21 @@ export function useMaskHandles({
 					if (!entry) return null;
 					if (!isMaskableElement(entry.element)) return null;
 					const element = entry.element;
-					const masks = element.masks ?? [];
-					if (masks.length === 0) return null;
-					const activeMaskId = masks.some((mask) =>
-						isMaskSelectionForElement({
-							trackId: entry.trackId,
-							elementId: entry.elementId,
-							maskId: mask.id,
-							selection: selectedMaskPointSelection,
-						}),
-					)
-						? selectedMaskPointSelection?.maskId
-						: masks[0].id;
-					const mask =
-						masks.find((candidate) => candidate.id === activeMaskId) ??
-						masks[0];
+					const active = activeMaskOf({
+						clipId: element.id,
+						masks: element.masks ?? [],
+						chosen: chosenMasks,
+						points: selectedMaskPointSelection,
+					});
+					if (!active) return null;
+					// One that moves with a target is shown, dragged and saved as it
+					// lies now; at other moments it keeps its place beside the target.
+					const mask = maskAt({
+						mask: active,
+						moment: active.path
+							? filmedMoment({ element, mediaAssets, time: currentTime })
+							: null,
+					});
 					return { ...entry, element, mask };
 				})()
 			: null;
@@ -600,6 +609,50 @@ export function useMaskHandles({
 	const handlePointerUp = useCallback(() => {
 		const pendingSegmentInsert = pendingSegmentInsertRef.current;
 		if (pendingSegmentInsert && !dragStateRef.current) {
+			const mask = selectedWithMask?.mask;
+			if (mask?.type === "freeform" && mask.path) {
+				// The command counts from where the mask lies at another moment.
+				const { trackId, elementId, segmentIndex, bounds } = pendingSegmentInsert;
+				const inserted = insertPointOnFreeformSegment({
+					params: mask.params,
+					segmentIndex,
+					canvasPoint: {
+						x: pendingSegmentInsert.startCanvasX,
+						y: pendingSegmentInsert.startCanvasY,
+					},
+					bounds,
+				});
+				if (inserted) {
+					editor.timeline.updateElements({
+						updates: [
+							{
+								trackId,
+								elementId,
+								patch: {
+									masks: replaceElementMask({
+										masks: selectedWithMask?.element.masks,
+										updatedMask: withUpdatedMaskParams({
+											mask,
+											params: inserted.params,
+										}),
+									}),
+								} as Partial<MaskableElement>,
+							},
+						],
+					});
+					editor.selection.setSelectedMaskPoints({
+						selection: {
+							trackId,
+							elementId,
+							maskId: mask.id,
+							pointIds: [inserted.pointId],
+						},
+					});
+				}
+				clearMaskHandleState();
+				releaseCapturedPointer();
+				return;
+			}
 			editor.timeline.insertFreeformPathMaskPoint({
 				trackId: pendingSegmentInsert.trackId,
 				elementId: pendingSegmentInsert.elementId,
@@ -621,7 +674,7 @@ export function useMaskHandles({
 			clearMaskHandleState();
 		}
 		releaseCapturedPointer();
-	}, [clearMaskHandleState, editor, releaseCapturedPointer]);
+	}, [clearMaskHandleState, editor, releaseCapturedPointer, selectedWithMask]);
 
 	return {
 		selectedWithMask,

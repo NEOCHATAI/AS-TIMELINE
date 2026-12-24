@@ -15,3 +15,17 @@ export function createCanvasSurface({
 	}
 	return { canvas, context };
 }
+
+const kept = new Map<string, OffscreenCanvasRenderingContext2D>();
+
+/** An empty canvas for a step in between. It is only good until the same name is asked for again. */
+export function scratch({ name, width, height }: { name: string; width: number; height: number }): OffscreenCanvasRenderingContext2D {
+	const known = kept.get(name);
+	if (known && known.canvas.width === width && known.canvas.height === height) {
+		known.reset();
+		return known;
+	}
+	const { context } = createCanvasSurface({ width, height });
+	kept.set(name, context);
+	return context;
+}

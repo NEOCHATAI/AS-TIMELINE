@@ -21,6 +21,8 @@ import {
 	ToggleBookmarkCommand,
 	UpdateBookmarkCommand,
 } from "@/commands/scene";
+import { fitClipsOf, usersOf } from "@/nested/nest";
+import { switchCanvas } from "@/reframe/scene-canvas";
 import type { MediaTime } from "@/wasm";
 
 export class ScenesManager {
@@ -53,7 +55,7 @@ export class ScenesManager {
 			throw new Error("Scene not found");
 		}
 
-		const { canDelete, reason } = canDeleteScene({ scene: sceneToDelete });
+		const { canDelete, reason } = canDeleteScene({ scene: sceneToDelete, usedIn: usersOf({ scenes: this.list, sceneId }) });
 		if (!canDelete) {
 			throw new Error(reason);
 		}
@@ -85,7 +87,21 @@ export class ScenesManager {
 	}
 
 	async switchToScene({ sceneId }: { sceneId: string }): Promise<void> {
-		const targetScene = this.list.find((s) => s.id === sceneId);
+		this.show({ sceneId });
+	}
+
+	/** Clips of a timeline that got longer or shorter have more or less left to pull out. */
+	fitClips(): void {
+		const fitted = this.list.reduce((scenes, { id }) => fitClipsOf({ scenes, sceneId: id }), this.list);
+		if (fitted !== this.list) this.setScenes({ scenes: fitted });
+	}
+
+	/** Puts another timeline on screen. */
+	show({ sceneId }: { sceneId: string }): void {
+		if (sceneId === this.active?.id) return;
+		this.fitClips();
+		const switched = this.switchCanvas({ scenes: this.list, coming: sceneId });
+		const targetScene = (switched?.scenes ?? this.list).find((s) => s.id === sceneId);
 
 		if (!targetScene) {
 			throw new Error("Scene not found");
@@ -97,6 +113,7 @@ export class ScenesManager {
 			const updatedProject = {
 				...activeProject,
 				currentSceneId: sceneId,
+				...(switched && { scenes: switched.scenes, settings: { ...activeProject.settings, canvasSize: switched.canvas } }),
 				metadata: {
 					...activeProject.metadata,
 					updatedAt: new Date(),
@@ -106,8 +123,16 @@ export class ScenesManager {
 			this.editor.project.setActiveProject({ project: updatedProject });
 		}
 
+		if (switched) this.list = switched.scenes;
 		this.active = targetScene;
+		this.editor.selection.clearSelection();
 		this.notify();
+	}
+
+	/** Timelines can have a canvas of their own. Null when showing this one changes nothing about it. */
+	private switchCanvas({ scenes, coming }: { scenes: TScene[]; coming: string }) {
+		const canvas = this.editor.project.getActiveOrNull()?.settings.canvasSize;
+		return canvas ? switchCanvas({ scenes, leaving: this.active?.id, coming, canvas }) : null;
 	}
 
 	async toggleBookmark({ time }: { time: MediaTime }): Promise<void> {
@@ -261,10 +286,12 @@ export class ScenesManager {
 		scenes: TScene[];
 		activeSceneId?: string;
 	}): void {
-		this.list = scenes;
 		const nextActiveSceneId = activeSceneId ?? this.active?.id ?? null;
+		const switched = nextActiveSceneId ? this.switchCanvas({ scenes, coming: nextActiveSceneId }) : null;
+		const list = switched?.scenes ?? scenes;
+		this.list = list;
 		this.active = nextActiveSceneId
-			? (scenes.find((scene) => scene.id === nextActiveSceneId) ?? null)
+			? (list.find((scene) => scene.id === nextActiveSceneId) ?? null)
 			: null;
 		this.notify();
 
@@ -272,7 +299,8 @@ export class ScenesManager {
 		if (activeProject) {
 			const updatedProject = {
 				...activeProject,
-				scenes,
+				scenes: list,
+				...(switched && { settings: { ...activeProject.settings, canvasSize: switched.canvas } }),
 				metadata: {
 					...activeProject.metadata,
 					updatedAt: new Date(),

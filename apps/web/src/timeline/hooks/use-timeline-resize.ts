@@ -4,6 +4,7 @@ import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { useShiftKey } from "@/hooks/use-shift-key";
 import { useElementSelection } from "@/timeline/hooks/element/use-element-selection";
 import { useTimelineStore } from "@/timeline/timeline-store";
+import { applyTrim } from "@/editing/actions";
 import { registerCanceller } from "@/editor/cancel-interaction";
 import {
 	ResizeController,
@@ -46,14 +47,16 @@ export function useTimelineResize({
 					updates: patch as Partial<TimelineElement>,
 				})),
 			}),
-		commitElements: (updates) =>
-			editor.timeline.updateElements({
-				updates: updates.map(({ trackId, elementId, patch }) => ({
-					trackId,
-					elementId,
-					patch: patch as Partial<TimelineElement>,
-				})),
-			}),
+		commitElements: (updates, { isRoll }) =>
+			isRoll
+				? applyTrim({ editor, updates })
+				: editor.timeline.updateElements({
+						updates: updates.map(({ trackId, elementId, patch }) => ({
+							trackId,
+							elementId,
+							patch: patch as Partial<TimelineElement>,
+						})),
+					}),
 		onSnapPointChange,
 	};
 	const configRef = useCommittedRef(config);

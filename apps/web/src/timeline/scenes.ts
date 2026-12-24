@@ -46,12 +46,22 @@ export function buildDefaultScene({
 	};
 }
 
-export function canDeleteScene({ scene }: { scene: TScene }): {
+export function canDeleteScene({
+	scene,
+	usedIn = [],
+}: {
+	scene: TScene;
+	/** The scenes that have it as a clip. */
+	usedIn?: readonly TScene[];
+}): {
 	canDelete: boolean;
 	reason?: string;
 } {
 	if (scene.isMain) {
 		return { canDelete: false, reason: "Cannot delete main scene" };
+	}
+	if (usedIn.length > 0) {
+		return { canDelete: false, reason: `${scene.name} is a clip in ${usedIn.map(({ name }) => name).join(" and ")}. Delete that clip first.` };
 	}
 	return { canDelete: true };
 }

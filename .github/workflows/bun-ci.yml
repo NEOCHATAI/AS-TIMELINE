@@ -1,7 +1,7 @@
-name: Bun CI
+name: CI
 
 concurrency:
-  group: bun-ci-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 on:
@@ -9,73 +9,42 @@ on:
     branches: [main]
     paths-ignore:
       - "*.md"
+      - "docs/**"
   pull_request:
     branches: [main]
     paths-ignore:
       - "*.md"
+      - "docs/**"
 
 jobs:
-  build:
-    runs-on: ${{ matrix.os }}
+  check:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-
-    env:
-      DATABASE_URL: "postgresql://opencut:opencut@localhost:5432/opencut"
-      BETTER_AUTH_SECRET: "supersecret"
-      NEXT_PUBLIC_SITE_URL: "http://localhost:3000"
-      UPSTASH_REDIS_REST_URL: "https://your-upstash-redis-url"
-      UPSTASH_REDIS_REST_TOKEN: "your-upstash-redis-token"
-      NEXT_PUBLIC_MARBLE_API_URL: "https://placeholder.example.com"
-      MARBLE_WORKSPACE_KEY: "placeholder"
-      FREESOUND_CLIENT_ID: "placeholder"
-      FREESOUND_API_KEY: "placeholder"
-    
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Rust wasm target
-        run: rustup target add wasm32-unknown-unknown
-
-      - name: Install wasm-pack
-        uses: jetli/wasm-pack-action@v0.4.0
-        with:
-          version: latest
-
-      - name: Cache Rust build artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-
-      - name: Build WASM
-        run: wasm-pack build rust/wasm --target bundler --out-dir pkg
-
       - name: Install Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76
-        with:
-          bun-version: 1.2.18
-
-      - name: Cache Bun modules
-        uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-1.2.18-${{ hashFiles('apps/web/bun.lock') }}
+        uses: oven-sh/setup-bun@v2
 
       - name: Install dependencies
-        working-directory: apps/web
         run: bun install
 
-      - name: Build
+      - name: Type-check
         working-directory: apps/web
-        run: bun run build
+        run: bunx tsc --noEmit
 
-      - name: Run tests
+      - name: Unit tests
         working-directory: apps/web
-        run: echo "No tests implemented yet"
-        continue-on-error: true
+        run: bun test
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Desktop shell and agent bridge
+        working-directory: shell
+        run: npm ci && npm test

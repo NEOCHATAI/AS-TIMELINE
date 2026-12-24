@@ -10,7 +10,6 @@ interface PendingSeekSession {
 	source: SeekSource;
 	downX: number;
 	downY: number;
-	downTime: number;
 }
 
 type Session = { kind: "idle" } | PendingSeekSession;
@@ -72,9 +71,9 @@ function isClickGesture({
 }): boolean {
 	const deltaX = Math.abs(event.clientX - session.downX);
 	const deltaY = Math.abs(event.clientY - session.downY);
-	const deltaTime = event.timeStamp - session.downTime;
 
-	return deltaX <= 5 && deltaY <= 5 && deltaTime <= 500;
+	// However long the button is held, a still mouse is a click.
+	return deltaX <= 5 && deltaY <= 5;
 }
 
 export class SeekController {
@@ -127,7 +126,6 @@ export class SeekController {
 			source,
 			downX: event.clientX,
 			downY: event.clientY,
-			downTime: event.timeStamp,
 		};
 	}
 

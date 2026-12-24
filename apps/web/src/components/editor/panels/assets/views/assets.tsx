@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PanelView } from "@/components/editor/panels/assets/views/base-panel";
 import { MediaDragOverlay } from "@/components/editor/panels/assets/drag-overlay";
 import { DraggableItem } from "@/components/editor/panels/assets/draggable-item";
@@ -27,11 +27,11 @@ import {
 } from "@/components/ui/tooltip";
 import { DEFAULT_NEW_ELEMENT_DURATION } from "@/timeline/creation";
 import { mediaTimeFromSeconds, type MediaTime } from "@/wasm";
+import type { EditorCore } from "@/core";
 import { useEditor } from "@/editor/use-editor";
 import { useFileUpload } from "@/media/use-file-upload";
 import { invokeAction } from "@/actions";
-import { processMediaAssets } from "@/media/processing";
-import { showMediaUploadToast } from "@/media/upload-toast";
+import { addMediaFiles, IMPORT_ACCEPT, importWithMessages } from "@/media/import-files";
 import {
 	SelectableItem,
 	SelectableSurface,
@@ -47,6 +47,14 @@ import {
 } from "@/components/editor/panels/assets/assets-panel-store";
 import { MASKABLE_ELEMENT_TYPES } from "@/timeline";
 import type { MediaAsset } from "@/media/types";
+import { attempt } from "@/playback/attempt";
+import { fileImported, getMediaFolders } from "@/media-folders/actions";
+import { FolderList } from "@/media-folders/components/folder-list";
+import { LibraryBar } from "@/media-folders/components/library-bar";
+import { MoveToFolderMenu } from "@/media-folders/components/move-to-folder-menu";
+import { assetsToShow, folderOf, type MediaFolder } from "@/media-folders/folders";
+import { useMediaFolderView } from "@/media-folders/store";
+import { openInSourceViewer } from "@/source-viewer/actions";
 import { cn } from "@/utils/ui";
 import {
 	CloudUploadIcon,
@@ -63,6 +71,16 @@ export function MediaView() {
 	const editor = useEditor();
 	const mediaFiles = useEditor((e) => e.media.getAssets());
 	const activeProject = useEditor((e) => e.project.getActive());
+	const folders = useEditor((e) => getMediaFolders({ editor: e }));
+	const { folderId, query } = useMediaFolderView();
+	const openFolder = folders.find(({ id }) => id === folderId) ?? null;
+	const isSearching = query.trim() !== "";
+
+	const selectedIdsRef = useRef<readonly string[]>([]);
+	const keepSelection = useCallback(({ selectedIds }: { selectedIds: readonly string[] }) => {
+		selectedIdsRef.current = selectedIds;
+	}, []);
+	const getSelected = () => selectedIdsRef.current;
 
 	const {
 		mediaViewMode,
@@ -87,26 +105,9 @@ export function MediaView() {
 		setIsProcessing(true);
 		setProgress(0);
 		try {
-			await showMediaUploadToast({
-				filesCount: files.length,
-				promise: async () => {
-					const processedAssets = await processMediaAssets({
-						files,
-						onProgress: (progress: { progress: number }) =>
-							setProgress(progress.progress),
-					});
-					for (const asset of processedAssets) {
-						await editor.media.addMediaAsset({
-							projectId: activeProject.metadata.id,
-							asset,
-						});
-					}
-					return {
-						uploadedCount: processedAssets.length,
-						assetNames: processedAssets.map((asset) => asset.name),
-					};
-				},
-			});
+			const media = await importWithMessages({ editor, files });
+			const added = await addMediaFiles({ editor, files: media, onProgress: setProgress });
+			if (openFolder) fileImported({ editor, assetIds: added.map(({ id }) => id), folderId: openFolder.id });
 		} catch (error) {
 			console.error("Error processing files:", error);
 		} finally {
@@ -117,7 +118,7 @@ export function MediaView() {
 
 	const { isDragOver, dragProps, openFilePicker, fileInputProps } =
 		useFileUpload({
-			accept: "image/*,video/*,audio/*",
+			accept: IMPORT_ACCEPT,
 			multiple: true,
 			onFilesSelected: (files) => processFiles({ files }),
 		});
@@ -149,7 +150,7 @@ export function MediaView() {
 	};
 
 	const filteredMediaItems = useMemo(() => {
-		const filtered = mediaFiles.filter((item) => !item.ephemeral);
+		const filtered = assetsToShow({ assets: mediaFiles.filter((item) => !item.ephemeral), folders, folderId, query });
 
 		filtered.sort((a, b) => {
 			let valueA: string | number;
@@ -182,17 +183,34 @@ export function MediaView() {
 		});
 
 		return filtered;
-	}, [mediaFiles, mediaSortBy, mediaSortOrder]);
+	}, [mediaFiles, mediaSortBy, mediaSortOrder, folders, folderId, query]);
 	const orderedMediaIds = useMemo(() => {
 		return filteredMediaItems.map((item) => item.id);
 	}, [filteredMediaItems]);
+
+	const libraryIds = useMemo(
+		() => new Set(mediaFiles.filter((item) => !item.ephemeral).map((item) => item.id)),
+		[mediaFiles],
+	);
+	const countIn = ({ assetIds }: MediaFolder) => assetIds.filter((id) => libraryIds.has(id)).length;
+	const shownFolders = openFolder || isSearching ? [] : folders;
+	const isLibraryEmpty = libraryIds.size === 0 && folders.length === 0;
+
+	// A file that should be shown may be in a folder that isn't open, or hidden by a search.
+	useEffect(() => {
+		if (!highlightMediaId) return;
+		const { settings } = editor.project.getActive();
+		const folder = folderOf({ folders: settings.mediaFolders ?? [], assetId: highlightMediaId });
+		useMediaFolderView.setState({ folderId: folder?.id ?? null, query: "" });
+	}, [highlightMediaId, editor]);
+	const revealId = highlightMediaId && orderedMediaIds.includes(highlightMediaId) ? highlightMediaId : null;
 
 	return (
 		<>
 			<input {...fileInputProps} />
 
 			<PanelView
-				title="Assets"
+				title="Media"
 				actions={
 					<MediaActions
 						mediaViewMode={mediaViewMode}
@@ -208,19 +226,37 @@ export function MediaView() {
 				contentClassName="h-full"
 				{...dragProps}
 			>
-				{isDragOver || filteredMediaItems.length === 0 ? (
+				{!isDragOver && !isLibraryEmpty && (
+					<>
+						<LibraryBar open={openFolder} getSelected={getSelected} />
+						<FolderList
+							folders={shownFolders}
+							countIn={countIn}
+							isGrid={mediaViewMode === "grid"}
+							getSelected={getSelected}
+						/>
+					</>
+				)}
+				{isDragOver || (filteredMediaItems.length === 0 && !isSearching && shownFolders.length === 0) ? (
 					<MediaDragOverlay
 						isVisible={true}
 						isProcessing={isProcessing}
 						progress={progress}
 						onClick={openFilePicker}
 					/>
+				) : filteredMediaItems.length === 0 ? (
+					isSearching && (
+						<p role="status" className="text-muted-foreground py-6 text-center text-xs">
+							Nothing found for “{query.trim()}”
+						</p>
+					)
 				) : (
 					<SelectableSurface
 						ariaLabel="Assets"
 						orderedIds={orderedMediaIds}
-						revealId={highlightMediaId}
+						revealId={revealId}
 						onRevealComplete={clearHighlight}
+						onSelectionChange={keepSelection}
 					>
 						<MediaScopeRegistrar />
 						<MediaItemList
@@ -240,6 +276,31 @@ function MediaScopeRegistrar() {
 	return null;
 }
 
+function addToTimeline({
+	editor,
+	asset,
+	startTime,
+}: {
+	editor: EditorCore;
+	asset: MediaAsset;
+	startTime: MediaTime;
+}): void {
+	const duration =
+		asset.duration != null
+			? mediaTimeFromSeconds({ seconds: asset.duration })
+			: DEFAULT_NEW_ELEMENT_DURATION;
+	editor.timeline.insertElement({
+		element: buildElementFromMedia({
+			mediaId: asset.id,
+			mediaType: asset.type,
+			name: asset.name,
+			duration,
+			startTime,
+		}),
+		placement: { mode: "auto" },
+	});
+}
+
 function MediaAssetDraggable({
 	item,
 	preview,
@@ -252,30 +313,6 @@ function MediaAssetDraggable({
 	isRounded?: boolean;
 }) {
 	const editor = useEditor();
-
-	const addElementAtTime = ({
-		asset,
-		startTime,
-	}: {
-		asset: MediaAsset;
-		startTime: MediaTime;
-	}) => {
-		const duration =
-			asset.duration != null
-				? mediaTimeFromSeconds({ seconds: asset.duration })
-				: DEFAULT_NEW_ELEMENT_DURATION;
-		const element = buildElementFromMedia({
-			mediaId: asset.id,
-			mediaType: asset.type,
-			name: asset.name,
-			duration,
-			startTime,
-		});
-		editor.timeline.insertElement({
-			element,
-			placement: { mode: "auto" },
-		});
-	};
 
 	return (
 		<DraggableItem
@@ -292,7 +329,7 @@ function MediaAssetDraggable({
 			}}
 			shouldShowPlusOnDrag={false}
 			onAddToTimeline={({ currentTime }) =>
-				addElementAtTime({ asset: item, startTime: currentTime })
+				addToTimeline({ editor, asset: item, startTime: currentTime })
 			}
 			variant={variant}
 			isRounded={isRounded}
@@ -315,20 +352,29 @@ function MediaItemWithContextMenu({
 		ids: string[];
 	}) => void;
 }) {
+	const editor = useEditor();
 	const { isSelected, selectedIds } = useSelection();
-	const idsToDelete = isSelected(item.id) ? selectedIds : [item.id];
+	const ids = isSelected(item.id) ? selectedIds : [item.id];
 	const deleteLabel =
-		idsToDelete.length > 1 ? `Delete ${idsToDelete.length} items` : "Delete";
+		ids.length > 1 ? `Delete ${ids.length} items` : "Delete";
 
 	return (
 		<ContextMenu>
 			<ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
 			<ContextMenuContent>
-				<ContextMenuItem>Export clips</ContextMenuItem>
+				<ContextMenuItem onClick={() => attempt(() => openInSourceViewer({ editor, assetId: item.id }))}>
+					Open and pick a part
+				</ContextMenuItem>
+				<ContextMenuItem
+					onClick={() => addToTimeline({ editor, asset: item, startTime: editor.playback.getCurrentTime() })}
+				>
+					Add to timeline
+				</ContextMenuItem>
+				<MoveToFolderMenu assetIds={ids} />
 				<ContextMenuItem
 					variant="destructive"
 					onClick={(event: React.MouseEvent<HTMLDivElement>) =>
-						onRemove({ event, ids: idsToDelete })
+						onRemove({ event, ids })
 					}
 				>
 					{deleteLabel}
@@ -353,7 +399,14 @@ function MediaItemList({
 		ids: string[];
 	}) => void;
 }) {
+	const editor = useEditor();
 	const isGrid = mode === "grid";
+
+	const open = ({ event, item }: { event: React.MouseEvent; item: MediaAsset }) => {
+		// Two quick clicks on the plus button add the file twice, no more.
+		if (isGrid && event.target instanceof Element && event.target.closest("button")) return;
+		attempt(() => openInSourceViewer({ editor, assetId: item.id }));
+	};
 
 	return (
 		<div
@@ -364,7 +417,11 @@ function MediaItemList({
 		>
 			{items.map((item) => (
 				<MediaItemWithContextMenu item={item} onRemove={onRemove} key={item.id}>
-					<SelectableItem className={cn(!isGrid && "w-full")} id={item.id}>
+					<SelectableItem
+						className={cn(!isGrid && "w-full")}
+						id={item.id}
+						onDoubleClick={(event) => open({ event, item })}
+					>
 						<MediaAssetDraggable
 							item={item}
 							preview={

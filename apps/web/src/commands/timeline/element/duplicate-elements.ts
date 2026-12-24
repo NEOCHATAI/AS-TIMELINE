@@ -8,6 +8,7 @@ import { generateUUID } from "@/utils/id";
 import { EditorCore } from "@/core";
 import { applyPlacement, resolveTrackPlacement } from "@/timeline/placement";
 import { cloneAnimations } from "@/animation";
+import { linkCopies } from "@/editing/links";
 import type { MediaTime } from "@/wasm";
 
 interface DuplicateElementsParams {
@@ -30,6 +31,7 @@ export class DuplicateElementsCommand extends Command {
 		this.duplicatedElements = [];
 
 		let updatedTracks = this.savedState;
+		const relink = linkCopies();
 
 		for (const track of [
 			...this.savedState.overlay,
@@ -56,11 +58,13 @@ export class DuplicateElementsCommand extends Command {
 
 				const newId = generateUUID();
 				newTrackElements.push(
-					buildDuplicateElement({
-						element,
-						id: newId,
-						startTime: element.startTime,
-					}),
+					relink(
+						buildDuplicateElement({
+							element,
+							id: newId,
+							startTime: element.startTime,
+						}),
+					),
 				);
 			}
 

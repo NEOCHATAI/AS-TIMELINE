@@ -1,6 +1,11 @@
 import type { ParamDefinition } from "@/params";
 import { applyAlignedStroke } from "../stroke";
-import { STROKE_ALIGN_PARAM, type GraphicStrokeAlign } from "./shared";
+import {
+	fillStyle,
+	gradientParams,
+	STROKE_ALIGN_PARAM,
+	type GraphicStrokeAlign,
+} from "./shared";
 import type { GraphicDefinition } from "../types";
 
 interface EllipseParams {
@@ -42,9 +47,8 @@ export const ellipseGraphicDefinition: GraphicDefinition = {
 	id: "ellipse",
 	name: "Ellipse",
 	keywords: ["ellipse", "circle", "oval"],
-	params: ELLIPSE_PARAMS,
+	params: [...ELLIPSE_PARAMS, ...gradientParams()],
 	render({ ctx, params, width, height }) {
-		const fill = String(params.fill ?? "#ffffff");
 		const stroke = String(params.stroke ?? "#000000");
 		const strokeWidth = Math.max(0, Number(params.strokeWidth ?? 0));
 		const strokeAlign = (params.strokeAlign ?? "center") as GraphicStrokeAlign;
@@ -57,8 +61,8 @@ export const ellipseGraphicDefinition: GraphicDefinition = {
 		ctx.clearRect(0, 0, width, height);
 		const path = new Path2D();
 		path.ellipse(centerX, centerY, radiusX, radiusY, 0, 0, Math.PI * 2);
-		ctx.fillStyle = fill;
-		ctx.fill(path);
+		ctx.fillStyle = fillStyle({ ctx, params, width, height });
+		if (params.fillEnabled !== false) ctx.fill(path);
 
 		if (strokeWidth > 0) {
 			applyAlignedStroke({

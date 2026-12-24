@@ -3,6 +3,9 @@ import { DEFAULTS } from "@/timeline/defaults";
 import type { TextElement } from "@/timeline";
 import type { TextBackground } from "@/text/background";
 import { resolveNumberAtTime } from "@/animation/values";
+import { curvedRect } from "./scene";
+import { FONT_WEIGHT_OPTIONS } from "./style-params";
+import { readParams } from "./style";
 import {
 	getTextVisualRect,
 } from "./layout";
@@ -73,7 +76,7 @@ export function measureTextElement({
 	localTime: number;
 	ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 }): MeasuredTextElement {
-	const text = buildTextLayoutParamsFromElement({ element });
+	const text = buildTextLayoutParamsFromElement({ element, localTime });
 	const measuredLayout = measureTextLayout({
 		text,
 		canvasHeight,
@@ -115,12 +118,20 @@ export function measureTextElement({
 		}),
 	};
 
-	const visualRect = getTextVisualRect({
-		textAlign: text.textAlign,
-		block: measuredLayout.block,
-		background: resolvedBackground,
-		fontSizeRatio: measuredLayout.fontSizeRatio,
-	});
+	const curve = readParams({
+		params: element.params,
+		animations: element.animations,
+		localTime,
+	}).number("curve", 0);
+	const visualRect =
+		Math.abs(curve) >= 0.5
+			? curvedRect({ ctx, layout: measuredLayout, curve })
+			: getTextVisualRect({
+					textAlign: text.textAlign,
+					block: measuredLayout.block,
+					background: resolvedBackground,
+					fontSizeRatio: measuredLayout.fontSizeRatio,
+				});
 
 	return {
 		...measuredLayout,
@@ -129,22 +140,27 @@ export function measureTextElement({
 	};
 }
 
+/** Pass `localTime` to have keyframed sizes and spacing worked out for that moment. */
 export function buildTextLayoutParamsFromElement({
 	element,
+	localTime,
 }: {
 	element: TextElement;
+	localTime?: number;
 }): TextLayoutParams {
+	const read = readParams({
+		params: element.params,
+		animations: localTime === undefined ? undefined : element.animations,
+		localTime: localTime ?? 0,
+	});
+	const verticalAlign = element.params.verticalAlign;
 	return {
 		content: readStringParam({
 			params: element.params,
 			key: "content",
 			fallback: "Default text",
 		}),
-		fontSize: readNumberParam({
-			params: element.params,
-			key: "fontSize",
-			fallback: 15,
-		}),
+		fontSize: read.number("fontSize", 15),
 		fontFamily: readStringParam({
 			params: element.params,
 			key: "fontFamily",
@@ -166,16 +182,14 @@ export function buildTextLayoutParamsFromElement({
 			value: element.params.textDecoration,
 			fallback: "none",
 		}),
-		letterSpacing: readNumberParam({
-			params: element.params,
-			key: "letterSpacing",
-			fallback: DEFAULTS.text.letterSpacing,
-		}),
-		lineHeight: readNumberParam({
-			params: element.params,
-			key: "lineHeight",
-			fallback: DEFAULTS.text.lineHeight,
-		}),
+		letterSpacing: read.number("letterSpacing", DEFAULTS.text.letterSpacing),
+		lineHeight: read.number("lineHeight", DEFAULTS.text.lineHeight),
+		allCaps: element.params.allCaps === true,
+		boxWidth: read.number("textBox.width", 0),
+		verticalAlign:
+			verticalAlign === "top" || verticalAlign === "bottom"
+				? verticalAlign
+				: "middle",
 	};
 }
 
@@ -281,7 +295,8 @@ function readFontWeight({
 	value: unknown;
 	fallback: TextFontWeight;
 }): TextFontWeight {
-	return value === "bold" || value === "normal" ? value : fallback;
+	const known = FONT_WEIGHT_OPTIONS.find((option) => option.value === value);
+	return known ? (known.value as TextFontWeight) : fallback;
 }
 
 function readFontStyle({

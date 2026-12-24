@@ -2,6 +2,7 @@ import type { TimelineElement } from "@/timeline";
 import type { PlacementTimeSpan } from "./types";
 
 interface TrackWithElements {
+	locked?: boolean;
 	elements: TimelineElement[];
 }
 
@@ -33,6 +34,7 @@ export function canPlaceTimeSpansOnTrack({
 	track: TrackWithElements;
 	timeSpans: PlacementTimeSpan[];
 }): boolean {
+	if (track.locked) return false;
 	return timeSpans.every(({ startTime, duration, excludeElementId }) => {
 		return !wouldElementOverlap({
 			elements: track.elements,

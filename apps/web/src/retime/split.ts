@@ -1,4 +1,5 @@
-import type { RetimeConfig } from "@/timeline";
+import type { RetimeConfig } from "@/timeline/types";
+import { shiftCurve } from "./curve";
 import { getSourceTimeAtClipTime } from "./resolve";
 
 export function getSourceSpanAtClipTime({
@@ -11,24 +12,8 @@ export function getSourceSpanAtClipTime({
 	return Math.max(0, getSourceTimeAtClipTime({ clipTime, retime }));
 }
 
-export function splitRetimeAtClipTime({
-	retime,
-}: {
-	retime?: RetimeConfig;
-	splitClipTime: number;
-}): {
-	left: RetimeConfig | undefined;
-	right: RetimeConfig | undefined;
-} {
-	return { left: retime, right: retime };
-}
-
-export function adjustRetimeForTrimChange({
-	retime,
-}: {
-	retime?: RetimeConfig;
-	clipTrimTime: number;
-	side: "start" | "end";
-}): RetimeConfig | undefined {
-	return retime;
+/** For a clip that now starts `sourceDelta` ticks later in its footage (earlier when negative). */
+export function moveRetimeStart({ retime, sourceDelta }: { retime?: RetimeConfig; sourceDelta: number }): RetimeConfig | undefined {
+	if (!retime?.curve || sourceDelta === 0) return retime;
+	return { ...retime, curve: shiftCurve({ points: retime.curve, by: sourceDelta }) };
 }

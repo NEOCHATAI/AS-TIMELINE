@@ -574,6 +574,11 @@ export function insertPointIntoFreeformSegment({
 	const splitPoint = lerpPoint({ a: p012, b: p123, t: clampedT });
 
 	const nextPoints = [...points];
+	// A point on a straight side is a corner. Pulling it must not bend the sides.
+	if ([startPoint.outX, startPoint.outY, endPoint.inX, endPoint.inY].every((handle) => handle === 0)) {
+		nextPoints.splice(indices.endIndex, 0, { id: pointId, ...splitPoint, inX: 0, inY: 0, outX: 0, outY: 0 });
+		return nextPoints;
+	}
 	nextPoints[indices.startIndex] = {
 		...startPoint,
 		outX: p01.x - startPoint.x,

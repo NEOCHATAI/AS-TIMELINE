@@ -6,6 +6,7 @@ import {
 	getBoxLikeGeometry,
 	getDefaultSquareMaskParams,
 	getStrokeOffset,
+	growBox,
 } from "../box-like";
 
 export const ellipseMaskDefinition: MaskDefinition<"ellipse"> = {
@@ -35,6 +36,7 @@ export const ellipseMaskDefinition: MaskDefinition<"ellipse"> = {
 	},
 	computeParamUpdate: computeBoxMaskParamUpdate,
 	renderer: {
+		grow: ({ resolvedParams, ...args }) => growBox({ params: resolvedParams, ...args }),
 		body: {
 			kind: "fillPath",
 			buildPath({ resolvedParams, width, height }) {

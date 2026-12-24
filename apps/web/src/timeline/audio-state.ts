@@ -1,4 +1,4 @@
-import { hasKeyframesForPath } from "@/animation/keyframe-query";
+import { isPathAnimated } from "@/animation/keyframe-query";
 import { resolveNumberAtTime } from "@/animation/values";
 import { VOLUME_DB_MAX, VOLUME_DB_MIN } from "./audio-constants";
 import type { TimelineElement } from "./types";
@@ -43,7 +43,7 @@ export function hasAnimatedVolume({
 }: {
 	element: AudioCapableElement;
 }): boolean {
-	return hasKeyframesForPath({
+	return isPathAnimated({
 		animations: element.animations,
 		propertyPath: "volume",
 	});

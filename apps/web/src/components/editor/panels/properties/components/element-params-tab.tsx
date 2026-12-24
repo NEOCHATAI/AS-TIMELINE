@@ -36,9 +36,9 @@ export function ElementParamsTab({
 	const baseValues = buildValues({ element, params });
 
 	return (
-		<Section sectionKey={`${element.id}:${sectionKey}`}>
-			<SectionContent className="pt-4">
-				<SectionFields>
+		<Section sectionKey={`${element.id}:${sectionKey}`} showBottomBorder={false}>
+			<SectionContent className="px-3.5 pt-2 pb-2">
+				<SectionFields className="gap-1.5">
 					{params
 						.filter((param) => isVisible({ param, values: baseValues }))
 						.map((param) => (

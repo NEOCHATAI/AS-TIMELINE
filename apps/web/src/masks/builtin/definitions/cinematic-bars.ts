@@ -9,6 +9,7 @@ import {
 	computeBoxMaskParamUpdate,
 	getDefaultBaseMaskParams,
 	getStrokeOffset,
+	growBox,
 	rotatePoint,
 } from "../box-like";
 
@@ -94,6 +95,7 @@ export const cinematicBarsMaskDefinition: MaskDefinition<"cinematic-bars"> = {
 	},
 	computeParamUpdate: computeBoxMaskParamUpdate,
 	renderer: {
+		grow: ({ resolvedParams, ...args }) => growBox({ params: resolvedParams, ...args }),
 		body: {
 			kind: "fillPath",
 			buildPath({ resolvedParams, width, height }) {

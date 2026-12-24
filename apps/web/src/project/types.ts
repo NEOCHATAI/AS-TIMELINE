@@ -28,6 +28,8 @@ export interface TProjectMetadata {
 
 export interface TProjectSettings {
 	fps: FrameRate;
+	/** Set when a frame rate was asked for, so imports don't change it. */
+	fpsLocked?: boolean;
 	canvasSize: TCanvasSize;
 	canvasSizeMode?: "preset" | "custom";
 	lastCustomCanvasSize?: TCanvasSize | null;

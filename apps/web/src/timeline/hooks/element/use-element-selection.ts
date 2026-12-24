@@ -1,9 +1,18 @@
 import { useCallback } from "react";
 import { useEditor } from "@/editor/use-editor";
+import { withLinked } from "@/editing/links";
 import type { ElementRef } from "@/timeline/types";
 
+/** Clips that are linked are always selected together here. Alt-clicking one goes around this. */
 export function useElementSelection() {
 	const editor = useEditor();
+	const linked = useCallback(
+		(refs: ElementRef[]): ElementRef[] => {
+			const tracks = editor.scenes.getActiveSceneOrNull()?.tracks;
+			return tracks ? withLinked({ tracks, refs }) : refs;
+		},
+		[editor],
+	);
 	const selectedElements = useEditor((e) => e.selection.getSelectedElements());
 
 	const isElementSelected = useCallback(
@@ -18,10 +27,10 @@ export function useElementSelection() {
 	const selectElement = useCallback(
 		({ trackId, elementId }: ElementRef) => {
 			editor.selection.setSelectedElements({
-				elements: [{ trackId, elementId }],
+				elements: linked([{ trackId, elementId }]),
 			});
 		},
-		[editor],
+		[editor, linked],
 	);
 
 	const addElementToSelection = useCallback(
@@ -33,22 +42,20 @@ export function useElementSelection() {
 			if (alreadySelected) return;
 
 			editor.selection.setSelectedElements({
-				elements: [...selectedElements, { trackId, elementId }],
+				elements: linked([...selectedElements, { trackId, elementId }]),
 			});
 		},
-		[selectedElements, editor],
+		[selectedElements, editor, linked],
 	);
 
 	const removeElementFromSelection = useCallback(
 		({ trackId, elementId }: ElementRef) => {
+			const removed = new Set(linked([{ trackId, elementId }]).map((element) => element.elementId));
 			editor.selection.setSelectedElements({
-				elements: selectedElements.filter(
-					(element) =>
-						!(element.trackId === trackId && element.elementId === elementId),
-				),
+				elements: selectedElements.filter((element) => !removed.has(element.elementId)),
 			});
 		},
-		[selectedElements, editor],
+		[selectedElements, editor, linked],
 	);
 
 	const toggleElementSelection = useCallback(
@@ -73,9 +80,9 @@ export function useElementSelection() {
 
 	const setElementSelection = useCallback(
 		({ elements }: { elements: ElementRef[] }) => {
-			editor.selection.setSelectedElements({ elements });
+			editor.selection.setSelectedElements({ elements: linked(elements) });
 		},
-		[editor],
+		[editor, linked],
 	);
 
 
@@ -96,9 +103,9 @@ export function useElementSelection() {
 				),
 				...elements,
 			];
-			editor.selection.setSelectedElements({ elements: merged });
+			editor.selection.setSelectedElements({ elements: linked(merged) });
 		},
-		[selectedElements, editor],
+		[selectedElements, editor, linked],
 	);
 
 

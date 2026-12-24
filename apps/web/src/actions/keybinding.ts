@@ -19,7 +19,7 @@ const KEYS = [
 	"u", "v", "w", "x", "y", "z",
 	"0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
 	"up", "down", "left", "right",
-	"/", "?", ".",
+	"/", "?", ".", "=", "-",
 	"enter", "tab", "space", "escape", "esc",
 	"backspace", "delete", "home", "end",
 ] as const;
@@ -37,6 +37,26 @@ export type ModifierBasedShortcutKey = `${ModifierKeys}+${Key}`;
 export type SingleCharacterShortcutKey = `${Key}`;
 
 export type ShortcutKey = ModifierBasedShortcutKey | SingleCharacterShortcutKey;
+
+const MODIFIER_SET: ReadonlySet<string> = new Set<ModifierKeys>([
+	"ctrl",
+	"alt",
+	"shift",
+	"ctrl+shift",
+	"alt+shift",
+	"ctrl+alt",
+	"ctrl+alt+shift",
+]);
+
+export function isShortcutKey(value: string): value is ShortcutKey {
+	if (isKey(value)) return true;
+	const cut = value.lastIndexOf("+");
+	return (
+		cut > 0 &&
+		MODIFIER_SET.has(value.slice(0, cut)) &&
+		isKey(value.slice(cut + 1))
+	);
+}
 
 export type KeybindingConfig = {
 	[key in ShortcutKey]?: TActionWithOptionalArgs;

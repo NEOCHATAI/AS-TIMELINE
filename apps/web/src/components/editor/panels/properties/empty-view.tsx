@@ -10,9 +10,9 @@ export function EmptyView() {
 				strokeWidth={1}
 			/>
 			<div className="flex flex-col gap-2 text-center">
-				<p className="text-lg font-medium ">It's empty here</p>
+				<p className="text-sm font-semibold">Nothing selected</p>
 				<p className="text-muted-foreground text-sm text-balance">
-					Click an element on the timeline to edit its properties
+					Click a clip on the timeline to change it here.
 				</p>
 			</div>
 		</div>

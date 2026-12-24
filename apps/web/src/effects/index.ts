@@ -1,12 +1,21 @@
 import { generateUUID } from "@/utils/id";
 import { buildDefaultParamValues } from "@/params/registry";
+import { startLoadingPacks } from "@/packs/catalog";
+import { exposePacks } from "@/packs/window";
+import { registerDefaultEffects as registerBuiltinEffects } from "./definitions";
 import { effectsRegistry } from "./registry";
 import type { ParamValues } from "@/params";
 import type { Effect, EffectDefinition, EffectPass } from "@/effects/types";
 import { VISUAL_ELEMENT_TYPES } from "@/timeline";
 
 export { effectsRegistry } from "./registry";
-export { registerDefaultEffects } from "./definitions";
+
+/** The app's own effects, and (in the background) the library and imports. */
+export function registerDefaultEffects(): void {
+	registerBuiltinEffects();
+	startLoadingPacks();
+	exposePacks();
+}
 
 export function resolveEffectPasses({
 	definition,

@@ -8,15 +8,15 @@ body:
     attributes:
       label: Platform
       description: Please enter the platform on which you encountered the bug.
-      placeholder: e.g. Windows 11, Ubuntu 14.04
+      placeholder: e.g. Windows 11 24H2
     validations:
       required: true
   - type: input
-    id: Browser
+    id: Version
     attributes:
-      label: Browser
-      description: Please enter the browser on which you encountered the bug.
-      placeholder: e.g. Chrome 137, Firefox 137, Safari 17
+      label: App version or commit
+      description: Which build were you using?
+      placeholder: e.g. a commit hash, or the date you built it
     validations:
       required: true
   - type: textarea

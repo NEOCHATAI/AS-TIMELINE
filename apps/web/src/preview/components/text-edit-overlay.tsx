@@ -8,6 +8,7 @@ import { DEFAULTS } from "@/timeline/defaults";
 import {
 	getElementLocalTime,
 } from "@/animation";
+import { shownPose } from "@/compositing/plan-parent";
 import { resolveTransformAtTime } from "@/rendering/animation-values";
 import { buildTransformFromParams } from "@/rendering";
 import { resolveTextLayout } from "@/text/primitives";
@@ -73,10 +74,17 @@ export function TextEditOverlay({
 		elementStartTime: element.startTime,
 		elementDuration: element.duration,
 	});
-	const transform = resolveTransformAtTime({
-		baseTransform: buildTransformFromParams({ params: element.params }),
-		animations: element.animations,
-		localTime,
+	const transform = shownPose({
+		element,
+		time: currentTime,
+		tracks: editor.scenes.getActiveScene().tracks,
+		canvas: canvasSize,
+		mediaAssets: editor.media.getAssets(),
+		pose: resolveTransformAtTime({
+			baseTransform: buildTransformFromParams({ params: element.params }),
+			animations: element.animations,
+			localTime,
+		}),
 	});
 
 	const { x: posX, y: posY } = viewport.positionToOverlay({

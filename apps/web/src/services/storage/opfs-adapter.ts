@@ -1,5 +1,12 @@
 import type { StorageAdapter } from "./types";
 
+export interface OpenFile {
+	stream: FileSystemWritableFileStream;
+	read(): Promise<File>;
+	/** Gives up on it. */
+	remove(): Promise<void>;
+}
+
 export class OPFSAdapter implements StorageAdapter<File> {
 	private directoryName: string;
 
@@ -40,6 +47,21 @@ export class OPFSAdapter implements StorageAdapter<File> {
 
 		await writable.write(file);
 		await writable.close();
+	}
+
+	/** For a file too large to hold in memory. What was written counts once the stream closes. */
+	async open(key: string): Promise<OpenFile> {
+		const directory = await this.getDirectory();
+		const handle = await directory.getFileHandle(key, { create: true });
+		const stream = await handle.createWritable();
+		return {
+			stream,
+			read: () => handle.getFile(),
+			remove: async () => {
+				if (!stream.locked) await stream.abort().catch(() => {});
+				await this.remove(key);
+			},
+		};
 	}
 
 	async remove(key: string): Promise<void> {

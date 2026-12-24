@@ -6,6 +6,7 @@ import type {
 	EditorSelectionSnapshot,
 	SelectedMaskPointSelection,
 } from "@/selection/editor-selection";
+import { selectable } from "@/editing/locks";
 import type { ElementRef } from "@/timeline/types";
 
 export class SelectionManager {
@@ -15,9 +16,7 @@ export class SelectionManager {
 	private selectedMaskPoints: SelectedMaskPointSelection | null = null;
 	private listeners = new Set<() => void>();
 
-	constructor(editor: EditorCore) {
-		void editor;
-	}
+	constructor(private editor: EditorCore) {}
 
 	getSelectedElements(): ElementRef[] {
 		return this.selectedElements;
@@ -63,7 +62,7 @@ export class SelectionManager {
 	}
 
 	setSelectedElements({ elements }: { elements: ElementRef[] }): void {
-		this.selectedElements = elements;
+		this.selectedElements = selectable({ editor: this.editor, elements });
 		this.selectedKeyframes = [];
 		this.keyframeSelectionAnchor = null;
 		this.selectedMaskPoints = null;
@@ -149,7 +148,7 @@ export class SelectionManager {
 		patch: EditorSelectionPatch;
 	}): EditorSelectionSnapshot {
 		if (patch.selectedElements !== undefined) {
-			this.selectedElements = [...patch.selectedElements];
+			this.selectedElements = selectable({ editor: this.editor, elements: [...patch.selectedElements] });
 		}
 		if (patch.selectedKeyframes !== undefined) {
 			this.selectedKeyframes = [...patch.selectedKeyframes];

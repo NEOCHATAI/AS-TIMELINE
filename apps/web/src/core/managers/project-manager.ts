@@ -29,6 +29,7 @@ import { DEFAULTS } from "@/timeline/defaults";
 import { getElementFontFamilies } from "@/timeline/element-utils";
 import { getRaisedProjectFpsForImportedMedia } from "@/fps/utils";
 import type { MediaAsset } from "@/media/types";
+import { removeAllVersions } from "@/versions/storage";
 
 export interface MigrationState {
 	isMigrating: boolean;
@@ -133,6 +134,7 @@ export class ProjectManager {
 
 		this.editor.save.pause();
 		await this.ensureStorageMigrations();
+		this.editor.command.clear();
 		this.editor.media.clearAllAssets();
 		this.editor.scenes.clearScenes();
 
@@ -186,26 +188,31 @@ export class ProjectManager {
 		}
 	}
 
-	async saveCurrentProject(): Promise<void> {
-		if (!this.active) return;
+	/** False when it could not be written. */
+	async saveCurrentProject(): Promise<boolean> {
+		if (!this.active) return true;
+		const snapshot = this.active;
 
 		try {
 			const scenes = this.editor.scenes.getScenes();
 			const updatedProject = {
-				...this.active,
+				...snapshot,
 				scenes,
 				metadata: {
-					...this.active.metadata,
+					...snapshot.metadata,
 					duration: getProjectDurationFromScenes({ scenes }),
 					updatedAt: new Date(),
 				},
 			};
 
 			await storageService.saveProject({ project: updatedProject });
-			this.active = updatedProject;
+			// Don't bring a closed project back, or undo newer settings.
+			if (this.active === snapshot) this.active = updatedProject;
 			this.updateMetadata(updatedProject);
+			return true;
 		} catch (error) {
 			console.error("Failed to save project:", error);
+			return false;
 		}
 	}
 
@@ -283,6 +290,7 @@ export class ProjectManager {
 					Promise.all([
 						storageService.deleteProjectMedia({ projectId: id }),
 						storageService.deleteProject({ id }),
+						removeAllVersions({ projectId: id }),
 					]),
 				),
 			);
@@ -308,11 +316,20 @@ export class ProjectManager {
 	}
 
 	closeProject(): void {
+		const projectId = this.active?.metadata.id;
 		this.active = null;
 		this.notify();
 
+		this.editor.command.clear();
+
 		this.editor.media.clearAllAssets();
 		this.editor.scenes.clearScenes();
+		this.editor.save.discard();
+
+		if (!projectId) return;
+		storageService.purgeRemovedMedia({ projectId }).catch((error) => {
+			console.warn("Deleted media is still stored:", error);
+		});
 	}
 
 	async renameProject({
@@ -506,7 +523,7 @@ export class ProjectManager {
 	}: {
 		importedAssets: Array<Pick<MediaAsset, "type" | "fps">>;
 	}): import("opencut-wasm").FrameRate | null {
-		if (!this.active) return null;
+		if (!this.active || this.active.settings.fpsLocked) return null;
 
 		const nextFps = getRaisedProjectFpsForImportedMedia({
 			currentFps: this.active.settings.fps,
@@ -535,13 +552,11 @@ export class ProjectManager {
 		if (!this.active) return;
 
 		try {
-			const didUpdateThumbnail = await this.updateThumbnailFromTimeline();
-			if (didUpdateThumbnail) {
-				await this.editor.save.flush();
-			}
+			await this.updateThumbnailFromTimeline();
 		} catch (error) {
 			console.error("Failed to generate project thumbnail on exit:", error);
 		}
+		await this.editor.save.flush();
 	}
 
 	getFilteredAndSortedProjects({

@@ -1,5 +1,6 @@
 import type { ElementWithBounds } from "./element-bounds";
 import type { ElementRef } from "@/timeline/types";
+import { isInside } from "@/space/standing-bounds";
 
 function pointInRotatedRect({
 	px,
@@ -44,8 +45,10 @@ export function getHitElements({
 	const hits: ElementWithBounds[] = [];
 
 	for (let i = elementsWithBounds.length - 1; i >= 0; i--) {
-		const { bounds } = elementsWithBounds[i];
-		if (
+		const { bounds, standing } = elementsWithBounds[i];
+		if (standing) {
+			if (isInside({ outline: standing.outline, x: canvasX, y: canvasY })) hits.push(elementsWithBounds[i]);
+		} else if (
 			pointInRotatedRect({
 				px: canvasX,
 				py: canvasY,

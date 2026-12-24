@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>picture lab</title>
+<script>
+	// The engine isn't here. The 3D stage only asks it for layers with a blur or a
+	// soft mask, so this draws just that: the layer on a flat canvas.
+	window.flatCanvas = document.createElement("canvas");
+	window.flatSources = new Map();
+	window.flatFrame = ({ width, height, clear, items }) => {
+		Object.assign(window.flatCanvas, { width, height });
+		const context = window.flatCanvas.getContext("2d");
+		const shade = clear.color[0] * 255;
+		context.fillStyle = `rgb(${shade} ${shade} ${shade})`;
+		context.fillRect(0, 0, width, height);
+		for (const { textureId, transform } of items) {
+			context.drawImage(window.flatSources.get(textureId), transform.centerX - transform.width / 2, transform.centerY - transform.height / 2, transform.width, transform.height);
+		}
+	};
+</script>
+<script type="importmap">
+	{ "imports": { "opencut-wasm": "data:text/javascript,export const renderFrame = (frame) => window.flatFrame(frame); export const getCompositorCanvas = () => window.flatCanvas;" } }
+</script>
+<script type="module" src="../../../../.cache/picture-lab/picture-lab-entry.js"></script>

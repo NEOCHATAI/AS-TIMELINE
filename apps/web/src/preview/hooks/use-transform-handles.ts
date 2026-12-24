@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useState } from "react";
 import { usePreviewViewport } from "@/preview/components/preview-viewport";
 import type { OnSnapLinesChange } from "@/preview/hooks/use-preview-interaction";
+import { editedClips } from "@/editing/links";
 import { useEditor } from "@/editor/use-editor";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { useShiftKey } from "@/hooks/use-shift-key";
@@ -33,7 +34,7 @@ export function useTransformHandles({
 			isShiftHeld: () => isShiftHeldRef.current,
 		},
 		scene: {
-			getSelectedElements: () => selectedElements,
+			getSelectedElements: () => [...editedClips({ tracks, selected: selectedElements })],
 			getTracks: () => tracks,
 			getCurrentTime: () => currentTime,
 			getMediaAssets: () => mediaAssets,
@@ -64,7 +65,7 @@ export function useTransformHandles({
 
 	useEffect(() => () => controller.destroy(), [controller]);
 
-	const selectedWithBounds = controller.selectedWithBounds;
+	const selectedWithBounds = controller.selectionIn(deps.scene);
 	const hasVisualSelection = selectedWithBounds !== null;
 
 	return {

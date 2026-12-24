@@ -15,6 +15,7 @@ import {
 	getScalarSegmentInterpolation,
 	isScalarChannel,
 } from "./interpolation";
+import { hasExpression } from "./expression-channel";
 import { isAnimationPath } from "./path";
 
 function getChannelFallbackValue({
@@ -250,6 +251,20 @@ export function hasKeyframesForPath({
 }): boolean {
 	return getChannelEntriesFromData({ data: animations?.[propertyPath] }).some(
 		([, channel]) => channel.keys.length > 0,
+	);
+}
+
+/** True when a setting changes over time: through keyframes, a formula, or both. */
+export function isPathAnimated({
+	animations,
+	propertyPath,
+}: {
+	animations: ElementAnimations | undefined;
+	propertyPath: AnimationPath;
+}): boolean {
+	return (
+		hasExpression(animations?.[propertyPath]) ||
+		hasKeyframesForPath({ animations, propertyPath })
 	);
 }
 

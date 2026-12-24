@@ -1,77 +1,65 @@
 "use client";
 
 import { useMemo } from "react";
-import { useKeybindingsStore } from "@/actions/keybindings-store";
-import { ACTIONS, type TActionWithOptionalArgs } from "@/actions";
 import {
-	getPlatformAlternateKey,
-	getPlatformSpecialKey,
-} from "@/utils/platform";
+	ACTIONS,
+	getActionDefinition,
+	isActionWithOptionalArgs,
+	type TActionWithOptionalArgs,
+} from "@/actions";
+import type { ShortcutKey } from "@/actions/keybinding";
+import { useKeybindingsStore } from "@/actions/keybindings-store";
 
 export interface KeyboardShortcut {
-	id: string;
-	keys: string[];
-	description: string;
-	category: string;
 	action: TActionWithOptionalArgs;
-	icon?: React.ReactNode;
+	description: string;
+	group: string;
+	keys: ShortcutKey[];
 }
 
-function formatKey({ key }: { key: string }): string {
-	return key
-		.replace("ctrl", getPlatformSpecialKey())
-		.replace("alt", getPlatformAlternateKey())
-		.replace("shift", "Shift")
-		.replace("left", "←")
-		.replace("right", "→")
-		.replace("up", "↑")
-		.replace("down", "↓")
-		.replace("space", "Space")
-		.replace("home", "Home")
-		.replace("enter", "Enter")
-		.replace("end", "End")
-		.replace("delete", "Delete")
-		.replace("backspace", "Backspace")
-		.replace("-", "+");
+// In the order people look for them.
+const GROUPS: Array<{ title: string; categories: string[] }> = [
+	{ title: "Cut and edit", categories: ["editing", "history"] },
+	{ title: "Play and move", categories: ["playback", "navigation"] },
+	{ title: "Timeline", categories: ["timeline"] },
+	{ title: "Selected clips", categories: ["selection"] },
+	{ title: "Project", categories: ["controls", "assets"] },
+];
+
+/** An older install lists its keys in the order they were added; show the usual one first. */
+function usualFirst(action: TActionWithOptionalArgs, keys: ShortcutKey[]): ShortcutKey[] {
+	const usual = getActionDefinition({ action }).defaultShortcuts ?? [];
+	const rank = (key: ShortcutKey) => (usual.includes(key) ? usual.indexOf(key) : usual.length);
+	return keys.toSorted((a, b) => rank(a) - rank(b));
 }
 
+/** Every action that can have a key, including ones that have none yet. */
 export function useKeyboardShortcutsHelp() {
-	const { keybindings } = useKeybindingsStore();
+	const keybindings = useKeybindingsStore((state) => state.keybindings);
 
-	const shortcuts = useMemo(() => {
-		const actionToKeys = new Map<TActionWithOptionalArgs, string[]>();
-
+	const groups = useMemo(() => {
+		const keys = new Map<string, ShortcutKey[]>();
 		for (const [key, action] of keybindings) {
-			const existing = actionToKeys.get(action);
-			if (existing) {
-				existing.push(formatKey({ key }));
-			} else {
-				actionToKeys.set(action, [formatKey({ key })]);
-			}
+			keys.set(action, [...(keys.get(action) ?? []), key]);
 		}
 
-		const result: KeyboardShortcut[] = [];
-		for (const [action, keys] of actionToKeys) {
-			const actionDef = ACTIONS[action];
-			if (!actionDef) continue;
-			result.push({
-				id: action,
-				keys,
-				description: actionDef.description,
-				category: actionDef.category,
-				action,
-			});
-		}
-
-		return result.sort((a, b) => {
-			if (a.category !== b.category) {
-				return a.category.localeCompare(b.category);
-			}
-			return a.description.localeCompare(b.description);
-		});
+		return GROUPS.map(({ title, categories }) => ({
+			title,
+			shortcuts: categories.flatMap((category) =>
+				Object.keys(ACTIONS)
+					.filter(isActionWithOptionalArgs)
+					.filter((action) => ACTIONS[action].category === category)
+					.map(
+						(action): KeyboardShortcut => ({
+							action,
+							description: ACTIONS[action].description,
+							group: title,
+							keys: usualFirst(action, keys.get(action) ?? []),
+						}),
+					),
+			),
+		}));
 	}, [keybindings]);
 
-	return {
-		shortcuts,
-	};
+	return { groups };
 }

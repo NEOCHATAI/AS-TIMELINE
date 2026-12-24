@@ -254,48 +254,48 @@ function PresetItem({
 	disabled?: boolean;
 }) {
 	return (
-		<button
-			type="button"
-			onClick={onSelect}
-			disabled={disabled}
-			className={cn(
-				"group relative flex flex-col items-center gap-1 rounded-sm px-1 py-1",
-				disabled
-					? "cursor-not-allowed opacity-50"
-					: "hover:bg-foreground/5 cursor-pointer",
-				isActive && "bg-primary/5! text-primary",
-			)}
-		>
-			<div
+		<div className="group relative">
+			<button
+				type="button"
+				onClick={onSelect}
+				disabled={disabled}
 				className={cn(
-					"flex aspect-video w-full items-center justify-center rounded-sm bg-foreground/5",
-					isActive && "bg-primary/5!",
+					"flex w-full flex-col items-center gap-1 rounded-sm px-1 py-1",
+					disabled
+						? "cursor-not-allowed opacity-50"
+						: "hover:bg-foreground/5 cursor-pointer",
+					isActive && "bg-primary/5! text-primary",
 				)}
 			>
-				<CurveThumb value={preset.value} />
-			</div>
-			<span
-				className={cn(
-					"text-[10px] leading-tight",
-					isActive ? "text-primary" : "text-muted-foreground",
-				)}
-			>
-				{preset.label}
-			</span>
+				<div
+					className={cn(
+						"flex aspect-video w-full items-center justify-center rounded-sm bg-foreground/5",
+						isActive && "bg-primary/5!",
+					)}
+				>
+					<CurveThumb value={preset.value} />
+				</div>
+				<span
+					className={cn(
+						"text-[10px] leading-tight",
+						isActive ? "text-primary" : "text-muted-foreground",
+					)}
+				>
+					{preset.label}
+				</span>
+			</button>
 			{onDelete && (
 				<Button
 					variant="destructive"
 					size="icon"
-					className="absolute -right-0.5 -top-0.5 hidden size-4.5 rounded-full [&_svg]:size-3 group-hover:flex"
-					onClick={(event) => {
-						event.stopPropagation();
-						onDelete();
-					}}
+					aria-label={`Delete ${preset.label}`}
+					className="absolute -right-0.5 -top-0.5 hidden size-4.5 rounded-full [&_svg]:size-3 group-focus-within:flex group-hover:flex"
+					onClick={onDelete}
 				>
 					<HugeiconsIcon icon={Delete02Icon} />
 				</Button>
 			)}
-		</button>
+		</div>
 	);
 }
 

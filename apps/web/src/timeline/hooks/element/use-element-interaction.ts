@@ -10,6 +10,8 @@ import {
 	type ElementInteractionDepsRef,
 } from "@/timeline/controllers/element-interaction-controller";
 import type { SnapPoint } from "@/timeline/snapping";
+import type { TimelineElement } from "@/timeline";
+import { applyTrim } from "@/editing/actions";
 
 interface UseElementInteractionProps {
 	zoomLevel: number;
@@ -49,15 +51,24 @@ export function useElementInteraction({
 		selection: {
 			getSelected: () => selection.selectedElements,
 			isSelected: selection.isElementSelected,
-			select: selection.selectElement,
+			select: (refs) => editor.selection.setSelectedElements({ elements: [...refs] }),
 			handleClick: selection.handleElementClick,
 			clearKeyframeSelection: () => editor.selection.clearKeyframeSelection(),
 		},
 		playback: {
 			getCurrentTime: () => editor.playback.getCurrentTime(),
+			seek: (time) => editor.playback.seek({ time }),
 		},
 		timeline: {
 			moveElements: (args) => editor.timeline.moveElements(args),
+		},
+		trim: {
+			preview: (updates) =>
+				editor.timeline.previewElements({
+					updates: updates.map(({ patch, ...ref }) => ({ ...ref, updates: patch as Partial<TimelineElement> })),
+				}),
+			discard: () => editor.timeline.discardPreview(),
+			commit: (updates) => applyTrim({ editor, updates }),
 		},
 		snap: {
 			isEnabled: () => snappingEnabled,
@@ -81,6 +92,7 @@ export function useElementInteraction({
 
 	return {
 		dragView: controller.view,
+		isTrimming: controller.isTrimming,
 		handleElementMouseDown: controller.onElementMouseDown,
 		handleElementClick: controller.onElementClick,
 	};

@@ -48,7 +48,8 @@ export function getEditableScalarChannels({
 		? [["value", data] as const]
 		: Object.entries(data);
 	const channels = channelEntries.flatMap(([componentKey, channel]) => {
-		if (!isScalarAnimationChannel(channel)) {
+		// A setting with only a formula has no curve to edit.
+		if (!isScalarAnimationChannel(channel) || channel.keys.length === 0) {
 			return [];
 		}
 

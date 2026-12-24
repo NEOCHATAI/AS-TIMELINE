@@ -87,7 +87,11 @@ export class InsertElementCommand extends Command {
 				(item: MediaAsset) => item.id === newElement.mediaId,
 			);
 
-			if (asset?.width && asset?.height) {
+			if (
+				asset?.width &&
+				asset?.height &&
+				activeProject?.settings.canvasSizeMode !== "custom"
+			) {
 				const nextCanvasSize = { width: asset.width, height: asset.height };
 				const shouldSetOriginalCanvasSize =
 					!activeProject?.settings.originalCanvasSize;
@@ -102,7 +106,11 @@ export class InsertElementCommand extends Command {
 				});
 			}
 
-			if (asset?.type === "video" && asset?.fps) {
+			if (
+				asset?.type === "video" &&
+				asset?.fps &&
+				!activeProject?.settings.fpsLocked
+			) {
 				editor.project.updateSettings({
 					settings: { fps: floatToFrameRate(asset.fps) },
 					pushHistory: false,

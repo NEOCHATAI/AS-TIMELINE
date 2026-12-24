@@ -12,8 +12,10 @@ import {
 } from "@/utils/math";
 import { SectionField } from "@/components/section";
 import { NumberField } from "@/components/ui/number-field";
+import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { ColorPicker } from "@/components/ui/color-picker";
+import { FontPicker } from "@/components/ui/font-picker";
 import {
 	Select,
 	SelectContent,
@@ -21,13 +23,17 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
+import type { KeyframeToggleHandler } from "../hooks/use-keyframed-param-property";
 import { usePropertyDraft } from "../hooks/use-property-draft";
+import { ExpressionButton } from "./expression-button";
 import { KeyframeToggle } from "./keyframe-toggle";
 import { Textarea } from "@/components/ui/textarea";
+import { CurveEditor } from "./curve-editor";
+import { LutPicker } from "./lut-picker";
 
 export function PropertyParamField({
 	param,
-	value,
+	value: shownValue,
 	onPreview,
 	onCommit,
 	keyframe,
@@ -39,20 +45,37 @@ export function PropertyParamField({
 	keyframe?: {
 		isActive: boolean;
 		isDisabled: boolean;
-		onToggle: () => void;
+		onToggle: KeyframeToggleHandler;
 	};
 }) {
+	const formula = keyframe?.onToggle.formula;
+	// With a formula, the row edits the setting under it; the formula's popover shows the result.
+	const value = formula?.ownValue ?? shownValue;
+	const isWide = param.type === "text" || param.type === "font";
+	const scrub = param.type === "number" ? createLabelScrub({ param, value: Number(value), onPreview, onCommit }) : undefined;
+	const reset = () => {
+		onPreview(param.default);
+		onCommit();
+	};
 	return (
 		<SectionField
 			label={param.label}
+			inline={!isWide}
+			onLabelPointerDown={scrub}
+			onLabelDoubleClick={scrub ? reset : undefined}
 			beforeLabel={
 				keyframe && param.keyframable !== false ? (
-					<KeyframeToggle
-						isActive={keyframe.isActive}
-						isDisabled={keyframe.isDisabled}
-						title={`Toggle ${param.label.toLowerCase()} keyframe`}
-						onToggle={keyframe.onToggle}
-					/>
+					<>
+						<KeyframeToggle
+							isActive={keyframe.isActive}
+							isDisabled={keyframe.isDisabled}
+							title={`Toggle ${param.label.toLowerCase()} keyframe`}
+							onToggle={keyframe.onToggle}
+						/>
+						{formula && param.type === "number" && (
+							<ExpressionButton param={param} setting={formula} />
+						)}
+					</>
 				) : undefined
 			}
 		>
@@ -136,6 +159,14 @@ function ParamInput({
 		);
 	}
 
+	if (param.type === "text" && param.widget === "curve") {
+		return <CurveEditor value={String(value)} onPreview={onPreview} onCommit={onCommit} />;
+	}
+
+	if (param.type === "text" && param.widget === "lut") {
+		return <LutPicker value={String(value)} onPreview={onPreview} onCommit={onCommit} />;
+	}
+
 	if (param.type === "text") {
 		return (
 			<Textarea
@@ -148,11 +179,13 @@ function ParamInput({
 
 	if (param.type === "font") {
 		return (
-			<input
-				className="border-input bg-accent h-9 w-full rounded-md border px-3 text-sm outline-none"
-				value={String(value)}
-				onChange={(event) => onPreview(event.currentTarget.value)}
-				onBlur={onCommit}
+			<FontPicker
+				defaultValue={String(value)}
+				className="h-9"
+				onValueChange={(family) => {
+					onPreview(family);
+					onCommit();
+				}}
 			/>
 		);
 	}
@@ -207,8 +240,9 @@ function NumberParamField({
 		onCommit();
 	};
 
-	return (
+	const field = (
 		<NumberField
+			className={max === undefined ? "w-24" : "w-[3.6rem] shrink-0 [&_input]:text-right"}
 			icon={param.shortLabel}
 			value={draft.displayValue}
 			dragSensitivity="slow"
@@ -218,7 +252,64 @@ function NumberParamField({
 			onBlur={draft.onBlur}
 			onScrub={previewFromDisplay}
 			onScrubEnd={onCommit}
-			onReset={handleReset}
+			onReset={max === undefined ? handleReset : undefined}
 		/>
 	);
+	if (max === undefined) return field;
+
+	return (
+		<>
+			<Slider
+				className="min-w-0 flex-1"
+				aria-label={param.label}
+				min={min}
+				max={max}
+				step={step}
+				value={[Math.min(max, Math.max(min, displayValue))]}
+				onValueChange={([next]) => previewFromDisplay(next)}
+				onValueCommit={onCommit}
+				onDoubleClick={handleReset}
+			/>
+			{field}
+		</>
+	);
+}
+
+/** Dragging a label changes its value; Shift is ten times faster, Alt ten times finer. */
+function createLabelScrub({
+	param,
+	value,
+	onPreview,
+	onCommit,
+}: {
+	param: NumberParamDefinition;
+	value: number;
+	onPreview: (value: number) => void;
+	onCommit: () => void;
+}) {
+	return (event: React.PointerEvent) => {
+		if (event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
+		const { min, max, step, displayMultiplier = 1 } = param;
+		const perPixel = max !== undefined ? Math.max(step, (max - min) / 400) : Math.max(step, 1);
+		const target = event.currentTarget as HTMLElement;
+		let current = value * displayMultiplier;
+		let hasMoved = false;
+		target.setPointerCapture(event.pointerId);
+		const move = (moveEvent: PointerEvent) => {
+			if (moveEvent.movementX === 0) return;
+			hasMoved = true;
+			const speed = moveEvent.shiftKey ? 10 : moveEvent.altKey ? 0.1 : 1;
+			current = Math.max(min, Math.min(max ?? Number.POSITIVE_INFINITY, current + moveEvent.movementX * perPixel * speed));
+			onPreview(snapToStep({ value: current, step }) / displayMultiplier);
+		};
+		const end = () => {
+			target.removeEventListener("pointermove", move);
+			target.removeEventListener("pointerup", end);
+			target.removeEventListener("pointercancel", end);
+			if (hasMoved) onCommit();
+		};
+		target.addEventListener("pointermove", move);
+		target.addEventListener("pointerup", end);
+		target.addEventListener("pointercancel", end);
+	};
 }

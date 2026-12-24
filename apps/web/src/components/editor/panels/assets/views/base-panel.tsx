@@ -32,23 +32,21 @@ export function PanelView({
 			{...rest}
 		>
 			{!hideHeader && (
-				<div className="bg-background h-11 shrink-0 pl-3 pr-2 flex items-center justify-between border-b">
-					{title && (
-						<span className="text-muted-foreground text-sm">{title}</span>
-					)}
+				<div className="flex h-11 shrink-0 items-center justify-between pr-2.5 pl-3.5">
+					{title && <h2 className="text-[0.86rem] font-semibold">{title}</h2>}
 					{actions}
 				</div>
 			)}
 			<div
 				className={cn(
 					"scrollbar-hidden size-full overflow-y-auto",
-					hideHeader ? "pt-4" : "pt-2",
+					hideHeader ? "pt-3.5" : "pt-0.5",
 					scrollClassName,
 				)}
 				ref={scrollRef}
 				onScroll={onScroll}
 			>
-				<div className={cn("w-full flex-1 px-2 pt-0", contentClassName)}>
+				<div className={cn("w-full flex-1 px-3 pt-0 pb-4", contentClassName)}>
 					{children}
 				</div>
 			</div>

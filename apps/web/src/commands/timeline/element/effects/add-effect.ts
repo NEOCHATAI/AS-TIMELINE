@@ -3,39 +3,35 @@ import { EditorCore } from "@/core";
 import { isVisualElement, updateElementInSceneTracks } from "@/timeline";
 import type { SceneTracks, VisualElement } from "@/timeline";
 import { buildDefaultEffectInstance } from "@/effects";
-
-function addEffectToElement({
-	element,
-	effectType,
-}: {
-	element: VisualElement;
-	effectType: string;
-}): VisualElement {
-	const instance = buildDefaultEffectInstance({ effectType });
-	const currentEffects = element.effects ?? [];
-	return { ...element, effects: [...currentEffects, instance] };
-}
+import type { Effect } from "@/effects/types";
+import type { ParamValues } from "@/params";
 
 export class AddClipEffectCommand extends Command {
 	private savedState: SceneTracks | null = null;
-	private effectId: string | null = null;
+	// Built once, so redo brings back the same effect id and settings.
+	private readonly instance: Effect;
 	private readonly trackId: string;
 	private readonly elementId: string;
-	private readonly effectType: string;
 
 	constructor({
 		trackId,
 		elementId,
 		effectType,
+		params,
 	}: {
 		trackId: string;
 		elementId: string;
 		effectType: string;
+		params?: ParamValues;
 	}) {
 		super();
 		this.trackId = trackId;
 		this.elementId = elementId;
-		this.effectType = effectType;
+		const instance = buildDefaultEffectInstance({ effectType });
+		this.instance = {
+			...instance,
+			params: { ...instance.params, ...params },
+		};
 	}
 
 	execute(): CommandResult | undefined {
@@ -47,15 +43,10 @@ export class AddClipEffectCommand extends Command {
 			trackId: this.trackId,
 			elementId: this.elementId,
 			elementPredicate: isVisualElement,
-		update: (element) => {
-			const updated = addEffectToElement({
-				element: element as VisualElement,
-				effectType: this.effectType,
-			});
-				const effects = updated.effects ?? [];
-				this.effectId = effects[effects.length - 1]?.id ?? null;
-				return updated;
-			},
+			update: (element) => ({
+				...(element as VisualElement),
+				effects: [...((element as VisualElement).effects ?? []), this.instance],
+			}),
 		});
 
 		editor.timeline.updateTracks(updatedTracks);
@@ -70,6 +61,6 @@ export class AddClipEffectCommand extends Command {
 	}
 
 	getEffectId(): string | null {
-		return this.effectId;
+		return this.instance.id;
 	}
 }

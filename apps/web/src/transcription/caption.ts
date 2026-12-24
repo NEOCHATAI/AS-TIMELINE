@@ -1,4 +1,4 @@
-import type { TranscriptionSegment, CaptionChunk } from "@/transcription/types";
+import type { CaptionChunk, TranscriptionSegment, TranscriptionWord } from "@/transcription/types";
 import {
 	DEFAULT_WORDS_PER_CAPTION,
 	MIN_CAPTION_DURATION_SECONDS,
@@ -17,6 +17,10 @@ export function buildCaptionChunks({
 	let globalEndTime = 0;
 
 	for (const segment of segments) {
+		if (segment.words?.length) {
+			captions.push(...chunkTimedWords({ words: segment.words, wordsPerChunk, minDuration }));
+			continue;
+		}
 		const words = segment.text.trim().split(/\s+/);
 		if (words.length === 0 || (words.length === 1 && words[0] === "")) continue;
 
@@ -46,4 +50,33 @@ export function buildCaptionChunks({
 	}
 
 	return captions;
+}
+
+/** Captions that appear and leave with the words themselves. */
+function chunkTimedWords({
+	words,
+	wordsPerChunk,
+	minDuration,
+}: {
+	words: TranscriptionWord[];
+	wordsPerChunk: number;
+	minDuration: number;
+}): CaptionChunk[] {
+	const groups: TranscriptionWord[][] = [];
+	for (const word of words) {
+		const group = groups.at(-1);
+		const previous = group?.at(-1);
+		const isBreak = previous && (word.start - previous.end > 0.45 || /[,;:]$/.test(previous.text));
+		if (!group || group.length >= wordsPerChunk || (isBreak && group.length > 1)) groups.push([word]);
+		else group.push(word);
+	}
+	return groups.map((group, index) => {
+		const start = group[0].start;
+		const next = groups[index + 1]?.[0].start ?? Number.POSITIVE_INFINITY;
+		const spoken = group[group.length - 1].end - start;
+		// Hold short captions long enough to read, but never over the next one,
+		// and close tiny gaps so captions don't blink.
+		const duration = Math.min(next - start, next - start - spoken < 0.35 ? next - start : Math.max(minDuration, spoken));
+		return { text: group.map((word) => word.text).join(" "), startTime: start, duration, words: group };
+	});
 }

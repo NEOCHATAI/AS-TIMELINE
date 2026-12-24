@@ -9,6 +9,7 @@ import {
 import { usePreviewViewport } from "@/preview/components/preview-viewport";
 import { useEditor } from "@/editor/use-editor";
 import type { PreviewOverlayControl } from "@/preview/overlays";
+import { saveFrame } from "@/stills/actions";
 import { toast } from "sonner";
 
 export function PreviewContextMenu({
@@ -40,13 +41,10 @@ export function PreviewContextMenu({
 	};
 
 	const handleSaveSnapshot = async () => {
-		const result = await editor.renderer.saveSnapshot();
-
-		if (!result.success) {
-			toast.error("Failed to save snapshot", {
-				description: result.error ?? "Please try again",
-			});
-			return;
+		try {
+			await saveFrame({ editor });
+		} catch (error) {
+			toast.error("The picture wasn't saved", { description: error instanceof Error ? error.message : undefined });
 		}
 	};
 

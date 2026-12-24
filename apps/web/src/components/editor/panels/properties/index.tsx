@@ -1,30 +1,28 @@
 "use client";
 
+import { editedClips } from "@/editing/links";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Button } from "@/components/ui/button";
-import {
-	Tooltip,
-	TooltipContent,
-	TooltipProvider,
-	TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Segmented } from "@/components/ui/segmented";
 import { useEditor } from "@/editor/use-editor";
 import { useElementSelection } from "@/timeline/hooks/element/use-element-selection";
 import { usePropertiesStore } from "./stores/properties-store";
 import { getPropertiesConfig } from "./registry";
-import { cn } from "@/utils/ui";
 import { EmptyView } from "./empty-view";
+import { SelectionTools } from "@/compositing/components/selection-tools";
 
 export function PropertiesPanel() {
 	const editor = useEditor();
 	useEditor((e) => e.scenes.getActiveSceneOrNull());
 	useEditor((e) => e.media.getAssets());
-	const { selectedElements } = useElementSelection();
+	const selection = useElementSelection().selectedElements;
+	const scene = editor.scenes.getActiveSceneOrNull();
+	// A picture selected with its linked sound is still one clip to work on.
+	const selectedElements = scene ? [...editedClips({ tracks: scene.tracks, selected: selection })] : selection;
 	const { activeTabPerType, setActiveTab } = usePropertiesStore();
 
 	if (selectedElements.length === 0) {
 		return (
-			<div className="panel bg-background flex h-full flex-col items-center justify-center overflow-hidden rounded-sm border">
+			<div className="panel flex h-full flex-col items-center justify-center overflow-hidden">
 				<EmptyView />
 			</div>
 		);
@@ -32,10 +30,11 @@ export function PropertiesPanel() {
 
 	if (selectedElements.length > 1) {
 		return (
-			<div className="panel bg-background flex h-full flex-col items-center justify-center overflow-hidden rounded-sm border">
+			<div className="panel flex h-full flex-col items-center justify-center gap-3 overflow-hidden">
 				<p className="text-muted-foreground text-sm">
-					{selectedElements.length} elements selected.0
+					{selectedElements.length} clips selected
 				</p>
+				<SelectionTools clips={selectedElements} />
 			</div>
 		);
 	}
@@ -62,37 +61,24 @@ export function PropertiesPanel() {
 	if (!activeTab) return null;
 
 	return (
-		<div className="panel bg-background flex h-full overflow-hidden rounded-sm border">
-			<TooltipProvider delayDuration={0}>
-				<div className="flex shrink-0 flex-col gap-0.5 border-r p-1 scrollbar-hidden overflow-y-auto">
-					{visibleTabs.map((tab) => (
-						<Tooltip key={tab.id}>
-							<TooltipTrigger asChild>
-								<Button
-									variant={tab.id === activeTab.id ? "secondary" : "ghost"}
-									size="icon"
-									onClick={() =>
-										setActiveTab({
-											elementType: element.type,
-											tabId: tab.id,
-										})
-									}
-									aria-label={tab.label}
-									className={cn(
-										"shrink-0",
-										"h-8 w-8",
-										tab.id !== activeTab.id && "text-muted-foreground",
-									)}
-								>
-									{tab.icon}
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent side="right">{tab.label}</TooltipContent>
-						</Tooltip>
-					))}
+		<div className="panel flex h-full flex-col overflow-hidden" data-testid="inspector">
+			{visibleTabs.length > 1 && (
+				<div className="shrink-0 p-2.5 pb-1.5">
+					<Segmented
+						label="Clip settings"
+						value={activeTab.id}
+						onChange={(tabId) => setActiveTab({ elementType: element.type, tabId })}
+						items={visibleTabs.map((tab) => ({
+							value: tab.id,
+							label: tab.label,
+							icon: visibleTabs.length > 4 ? tab.icon : undefined,
+							iconOnly: visibleTabs.length > 4 && tab.id !== activeTab.id,
+						}))}
+						className={visibleTabs.length > 4 ? "is-icons" : undefined}
+					/>
 				</div>
-			</TooltipProvider>
-			<ScrollArea className="flex-1 scrollbar-hidden">
+			)}
+			<ScrollArea className="min-h-0 flex-1 scrollbar-hidden pb-3">
 				{activeTab.content({ trackId: track.id })}
 			</ScrollArea>
 		</div>

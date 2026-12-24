@@ -1,0 +1,73 @@
+// Test DCTL: every kind of control, macros, tables, structs and C-style maths.
+DEFINE_UI_PARAMS(exposure, Exposure, DCTLUI_SLIDER_FLOAT, 0.0, -4.0, 4.0, 0.01)
+DEFINE_UI_PARAMS(steps, Steps, DCTLUI_SLIDER_INT, 0, 0, 16, 1)
+DEFINE_UI_PARAMS(swapRB, Swap red and blue, DCTLUI_CHECK_BOX, 0)
+DEFINE_UI_PARAMS(curve, Curve, DCTLUI_COMBO_BOX, 0, {CURVE_NONE, CURVE_SQUARE, CURVE_ROOT}, {None, Square, Root})
+DEFINE_UI_PARAMS(offset, Offset, DCTLUI_VALUE_BOX, 0.0)
+DEFINE_UI_PARAMS(tint, Tint, DCTLUI_COLOR_PICKER, 1.0, 1.0, 1.0)
+DEFINE_UI_TOOLTIP(Exposure, "Stops of light")
+
+#define CLAMP01(x) _clampf((x), 0.0f, 1.0f)
+#define LUMA(c) dot3(c, make_float3(LR, LG, LB))
+#if defined(DEVICE_IS_METAL)
+#error never
+#endif
+
+typedef struct {
+	float3 low;
+	float3 high;
+} range_t;
+
+__CONSTANT__ float LR = 0.2126f, LG = 0.7152f, LB = 0.0722f;
+__CONSTANT__ float TABLE[3] = {0.0f, 1.0f, 2.0f};
+__CONSTANTREF__ float MATRIX[2][3] = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}};
+
+__DEVICE__ inline float dot3(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+__DEVICE__ range_t make_range(float width) {
+	range_t r;
+	r.low = to_float3(0.0f);
+	r.high = make_float3(width, width, width);
+	return r;
+}
+
+__DEVICE__ void scale(__PRIVATE__ float3 *c, float amount) {
+	c->x *= amount;
+	(*c).y = c->y * amount;
+	c->z *= amount;
+}
+
+__DEVICE__ float quantize(float v, int n) {
+	if (n <= 1) return v;
+	return _round(v * (n - 1)) / (n - 1);
+}
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B)
+{
+	float3 color = make_float3(p_R, p_G, p_B);
+	const int half = p_Width / 2;
+	scale(&color, _powf(2.0f, exposure));
+	switch (curve) {
+		case CURVE_SQUARE:
+			color = color * color;
+			break;
+		case CURVE_ROOT:
+			color.x = _sqrtf(_fmaxf(color.x, 0.0f));
+			color.y = _sqrtf(_fmaxf(color.y, 0.0f));
+			color.z = _sqrtf(_fmaxf(color.z, 0.0f));
+			break;
+		default:
+			break;
+	}
+	float sum = 0.0f;
+	for (int i = 0; i < 3; ++i) sum += TABLE[i] * MATRIX[0][i];
+	range_t range = make_range(1.0f + sum);
+	color.x = _clampf(color.x + offset, range.low.x, range.high.x);
+	color.y = CLAMP01(color.y + offset);
+	color.z = CLAMP01(color.z + offset);
+	color *= tint;
+	color = make_float3(quantize(color.x, steps), quantize(color.y, steps), quantize(color.z, steps));
+	float luma = LUMA(color);
+	if (luma > 2.0f && p_X > half) color = to_float3(luma);
+	return swapRB ? make_float3(color.z, color.y, color.x) : color;
+}

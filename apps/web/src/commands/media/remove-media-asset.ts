@@ -9,6 +9,8 @@ import { hasMediaId } from "@/timeline/element-utils";
 import type { SceneTracks } from "@/timeline";
 
 export class RemoveMediaAssetCommand extends Command {
+	/** A clip whose file is gone has nothing left to show, locked or not. */
+	readonly ignoresLocks = true;
 	private savedAssets: MediaAsset[] | null = null;
 	private savedTracks: SceneTracks | null = null;
 	private removedAsset: MediaAsset | null = null;
@@ -81,7 +83,7 @@ export class RemoveMediaAssetCommand extends Command {
 		}
 
 		storageService
-			.deleteMediaAsset({ projectId: this.projectId, id: this.assetId })
+			.setMediaAssetRemoved({ projectId: this.projectId, id: this.assetId, isRemoved: true })
 			.catch((error) => {
 				console.error("Failed to delete media item:", error);
 			});
@@ -103,10 +105,7 @@ export class RemoveMediaAssetCommand extends Command {
 			});
 
 			storageService
-				.saveMediaAsset({
-					projectId: this.projectId,
-					mediaAsset: restoredAsset,
-				})
+				.setMediaAssetRemoved({ projectId: this.projectId, id: this.assetId, isRemoved: false })
 				.catch((error) => {
 					console.error("Failed to restore media item on undo:", error);
 				});

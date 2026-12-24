@@ -1,47 +1,33 @@
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { BASE_TIMELINE_PIXELS_PER_SECOND } from "@/timeline/scale";
+import { addMediaTime, type MediaTime, mediaTime, TICKS_PER_SECOND } from "@/wasm";
 import {
-	addMediaTime,
-	maxMediaTime,
-	type MediaTime,
-	mediaTime,
-	minMediaTime,
-	subMediaTime,
-	TICKS_PER_SECOND,
-} from "@/wasm";
-import {
-	computeGroupResize,
+	buildResizeMembers,
+	computeEdgeResize,
 	type GroupResizeMember,
 	type GroupResizeResult,
 	type GroupResizeUpdate,
+	type ResizeEdge,
 	type ResizeSide,
+	snapEdges,
 } from "@/timeline/group-resize";
-import {
-	buildTimelineSnapPoints,
-	getTimelineSnapThresholdInTicks,
-	resolveTimelineSnap,
-	type SnapPoint,
-} from "@/timeline/snapping";
-import { getElementEdgeSnapPoints } from "@/timeline/element-snap-source";
-import { getPlayheadSnapPoints } from "@/timeline/playhead-snap-source";
-import { getAnimationKeyframeSnapPointsForTimeline } from "@/timeline/animation-snap-points";
-import {
-	isRetimableElement,
-	type SceneTracks,
-	type TimelineElement,
-	type TimelineTrack,
-} from "@/timeline";
+import type { SnapPoint } from "@/timeline/snapping";
+import type { SceneTracks, TimelineElement, TimelineTrack } from "@/timeline";
 import type { ElementRef } from "@/timeline/types";
+import { edgeOf, findClips, isTouching, refOf, touchingAt } from "@/editing/clips";
+import { companionsOf, withLinked } from "@/editing/links";
+import { cutEdges, findCuts } from "@/editing/trim";
 import type { FrameRate } from "opencut-wasm";
 
 // --- Session ---
 
 interface ResizeSession {
 	kind: "active";
-	side: ResizeSide;
 	startX: number;
 	fps: FrameRate;
-	members: GroupResizeMember[];
+	edges: ResizeEdge[];
+	/** Whether the cut between two clips is dragged, not the edge of one. */
+	isRoll: boolean;
 	result: GroupResizeResult | null;
 }
 
@@ -59,7 +45,7 @@ export interface ResizeConfig {
 	selectedElements: ElementRef[];
 	discardPreview: () => void;
 	previewElements: (updates: GroupResizeUpdate[]) => void;
-	commitElements: (updates: GroupResizeUpdate[]) => void;
+	commitElements: (updates: GroupResizeUpdate[], options: { isRoll: boolean }) => void;
 	onSnapPointChange?: (snapPoint: SnapPoint | null) => void;
 }
 
@@ -69,85 +55,15 @@ export interface ResizeConfigRef {
 
 // --- Pure helpers ---
 
-export function buildResizeMembers({
-	tracks,
-	selectedElements,
-}: {
-	tracks: SceneTracks;
-	selectedElements: ElementRef[];
-}): GroupResizeMember[] {
-	const selectedElementIds = new Set(
-		selectedElements.map((el) => el.elementId),
-	);
-	const trackMap = new Map(
-		[...tracks.overlay, tracks.main, ...tracks.audio].map((track) => [
-			track.id,
-			track,
-		]),
-	);
-
-	return selectedElements.flatMap(({ trackId, elementId }) => {
-		const track = trackMap.get(trackId);
-		const element = track?.elements.find((el) => el.id === elementId);
-		if (!track || !element) return [];
-
-		const otherElements = track.elements.filter(
-			(el) => !selectedElementIds.has(el.id),
-		);
-		const leftNeighborBound = otherElements
-			.filter(
-				(el) =>
-					addMediaTime({ a: el.startTime, b: el.duration }) <=
-					element.startTime,
-			)
-			.reduce<MediaTime | null>((bound, el) => {
-				const elementEnd = addMediaTime({
-					a: el.startTime,
-					b: el.duration,
-				});
-				return bound === null
-					? elementEnd
-					: maxMediaTime({ a: bound, b: elementEnd });
-			}, null);
-		const rightNeighborBound = otherElements
-			.filter(
-				(el) =>
-					el.startTime >= addMediaTime({ a: element.startTime, b: element.duration }),
-			)
-			.reduce<MediaTime | null>(
-				(bound, el) =>
-					bound === null
-						? el.startTime
-						: minMediaTime({ a: bound, b: el.startTime }),
-				null,
-			);
-
-		return [
-			{
-				trackId,
-				elementId,
-				startTime: element.startTime,
-				duration: element.duration,
-				trimStart: element.trimStart,
-				trimEnd: element.trimEnd,
-				sourceDuration: element.sourceDuration,
-				retime: isRetimableElement(element) ? element.retime : undefined,
-				leftNeighborBound,
-				rightNeighborBound,
-			},
-		];
-	});
-}
-
 function hasResizeChanges({
-	members,
+	edges,
 	result,
 }: {
-	members: GroupResizeMember[];
+	edges: ResizeEdge[];
 	result: GroupResizeResult;
 }): boolean {
 	return result.updates.some((update) => {
-		const member = members.find((m) => m.elementId === update.elementId);
+		const member = edges.find((edge) => edge.member.elementId === update.elementId)?.member;
 		return (
 			member?.trimStart !== update.patch.trimStart ||
 			member?.trimEnd !== update.patch.trimEnd ||
@@ -216,30 +132,54 @@ export class ResizeController {
 		if (!fps) return;
 
 		const ref = { trackId: track.id, elementId: element.id };
-		const activeSelection = this.config.selectedElements.some(
-			(el) => el.trackId === track.id && el.elementId === element.id,
-		)
-			? this.config.selectedElements
-			: [ref];
-
-		const members = buildResizeMembers({
-			tracks: this.config.getSceneTracks(),
-			selectedElements: activeSelection,
-		});
-		if (members.length === 0) return;
+		// With Alt the cut moves. Where no other clip touches there is none, and it is a plain trim.
+		const cuts = event.altKey ? this.cutsAt({ ref, side }) : [];
+		const isRoll = cuts.length > 0;
+		const edges = isRoll ? cuts : this.ownEdges({ ref, side });
+		if (edges.length === 0) return;
 
 		this.config.discardPreview();
 
 		this.session = {
 			kind: "active",
-			side,
 			startX: event.clientX,
 			fps,
-			members,
+			edges,
+			isRoll,
 			result: null,
 		};
 		this.activate();
 		this.notify();
+	}
+
+	private cutsAt({ ref, side }: { ref: ElementRef; side: ResizeSide }): ResizeEdge[] {
+		const tracks = this.config.getSceneTracks();
+		const clips = companionsOf({ tracks, clip: ref, selected: this.config.selectedElements });
+		return cutEdges({ tracks, cuts: findCuts({ tracks, clips, side }) });
+	}
+
+	private ownEdges({ ref, side }: { ref: ElementRef; side: ResizeSide }): ResizeEdge[] {
+		const { selectedElements } = this.config;
+		const tracks = this.config.getSceneTracks();
+		const isSelected = selectedElements.some(
+			(el) => el.trackId === ref.trackId && el.elementId === ref.elementId,
+		);
+		const clips = findClips({ tracks, refs: isSelected ? selectedElements : withLinked({ tracks, refs: [ref] }) });
+		const dragged = clips.find(({ element }) => element.id === ref.elementId);
+		if (!dragged) return [];
+		// Of clips in a row only the end of the row moves, or they would grow over each other.
+		const ids = new Set(clips.map(({ element }) => element.id));
+		const time = edgeOf({ element: dragged.element, side });
+		const moving = clips.filter((clip) => {
+			const next = touchingAt({ ...clip, side });
+			return !next || !ids.has(next.id) || isTouching(edgeOf({ element: clip.element, side }), time);
+		});
+		const members: GroupResizeMember[] = buildResizeMembers({
+			tracks,
+			selectedElements: moving.map(refOf),
+			areMakingRoom: false,
+		});
+		return members.map((member) => ({ member, side }));
 	}
 
 	private activate(): void {
@@ -277,48 +217,17 @@ export class ResizeController {
 			return rawDeltaTime;
 		}
 
-		const tracks = this.config.getSceneTracks();
-		const playheadTime = this.config.getCurrentPlayheadTime();
-		const excludeElementIds = new Set(session.members.map((m) => m.elementId));
-
-		const snapPoints = buildTimelineSnapPoints({
-			sources: [
-				() => getElementEdgeSnapPoints({ tracks, excludeElementIds }),
-				() => getPlayheadSnapPoints({ playheadTime }),
-				() =>
-					getAnimationKeyframeSnapPointsForTimeline({
-						tracks,
-						excludeElementIds,
-					}),
-			],
+		const { deltaTime, snapPoint } = snapEdges({
+			edgeTimes: session.edges.map(({ member, side }) =>
+				side === "left" ? member.startTime : addMediaTime({ a: member.startTime, b: member.duration }),
+			),
+			deltaTime: rawDeltaTime,
+			tracks: this.config.getSceneTracks(),
+			excludeElementIds: new Set(session.edges.map(({ member }) => member.elementId)),
+			playheadTime: this.config.getCurrentPlayheadTime(),
+			zoomLevel,
 		});
-		const maxSnapDistance = getTimelineSnapThresholdInTicks({ zoomLevel });
-
-		let closestSnapPoint: SnapPoint | null = null;
-		let closestSnapDistance = Infinity;
-		let deltaTime = rawDeltaTime;
-
-		for (const member of session.members) {
-			const baseEdgeTime =
-				session.side === "left"
-					? member.startTime
-					: addMediaTime({ a: member.startTime, b: member.duration });
-			const snapResult = resolveTimelineSnap({
-				targetTime: addMediaTime({ a: baseEdgeTime, b: rawDeltaTime }),
-				snapPoints,
-				maxSnapDistance,
-			});
-			if (
-				snapResult.snapPoint &&
-				snapResult.snapDistance < closestSnapDistance
-			) {
-				closestSnapDistance = snapResult.snapDistance;
-				closestSnapPoint = snapResult.snapPoint;
-				deltaTime = subMediaTime({ a: snapResult.snappedTime, b: baseEdgeTime });
-			}
-		}
-
-		this.config.onSnapPointChange?.(closestSnapPoint);
+		this.config.onSnapPointChange?.(snapPoint);
 		return deltaTime;
 	}
 
@@ -334,9 +243,8 @@ export class ResizeController {
 			),
 		});
 		const deltaTime = this.snappedDelta({ session, rawDeltaTime });
-		const result = computeGroupResize({
-			members: session.members,
-			side: session.side,
+		const result = computeEdgeResize({
+			edges: session.edges,
 			deltaTime,
 			fps: session.fps,
 		});
@@ -353,9 +261,9 @@ export class ResizeController {
 
 		if (
 			session.result &&
-			hasResizeChanges({ members: session.members, result: session.result })
+			hasResizeChanges({ edges: session.edges, result: session.result })
 		) {
-			this.config.commitElements(session.result.updates);
+			this.config.commitElements(session.result.updates, { isRoll: session.isRoll });
 		}
 
 		this.finishSession();

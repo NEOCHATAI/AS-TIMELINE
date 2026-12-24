@@ -26,3 +26,13 @@ target/
 .cargo-tools/
 
 rust-migration-notes.md
+# AS: TIMELINE build outputs
+apps/web/public/ort/
+apps/web/public/lottie/
+apps/web/out/
+shell/node_modules/
+shell/app-config.json
+shell/.stage/
+dist/
+.cache/
+shell/assets/icon.icns

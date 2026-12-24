@@ -2,9 +2,13 @@
 
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
+	ArrowRight02Icon,
+	ArrowShrink01Icon,
 	Delete02Icon,
 	MagicWand05Icon,
 	MusicNote03Icon,
+	SquareLock01Icon,
+	SquareUnlock01Icon,
 	TaskAdd02Icon,
 	TextIcon,
 	ViewIcon,
@@ -22,8 +26,10 @@ import {
 } from "@/components/ui/context-menu";
 import { useTimelineZoom } from "@/timeline/hooks/use-timeline-zoom";
 import {
+	memo,
 	useCallback,
 	useEffect,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -34,11 +40,13 @@ import type { MediaTime } from "@/wasm";
 import type { ElementDragView, DropTarget } from "@/timeline";
 import { TimelineTrackContent } from "./timeline-track";
 import { TimelinePlayhead } from "./timeline-playhead";
+import { TimelineSkimLine } from "./timeline-skim-line";
 import { SelectionBox } from "@/selection/selection-box";
 import { useBoxSelect } from "@/selection/hooks/use-box-select";
 import { SnapIndicator } from "./snap-indicator";
 import type { SnapPoint } from "@/timeline/snapping";
-import type { TimelineTrack } from "@/timeline";
+import type { TimelineElement, TimelineTrack } from "@/timeline";
+import type { MediaAsset } from "@/media/types";
 import {
 	TIMELINE_SCROLLBAR_SIZE_PX,
 	TIMELINE_CONTENT_TOP_PADDING_PX,
@@ -50,7 +58,10 @@ import { useElementInteraction } from "@/timeline/hooks/element/use-element-inte
 import {
 	canTrackHaveAudio,
 	canTrackBeHidden,
+	findTrackInSceneTracks,
+	hasMediaId,
 	getTimelineZoomMin,
+	getTimelineZoomToFit,
 	getTimelinePaddingPx,
 } from "@/timeline";
 import { timelineTimeToPixels } from "@/timeline/pixel-utils";
@@ -66,7 +77,6 @@ import {
 	getPropertyLabel,
 	type ExpandedRow,
 } from "./expanded-layout";
-import { TIMELINE_HORIZONTAL_WHEEL_STEP_PX } from "./interaction";
 import { TimelineToolbar } from "./timeline-toolbar";
 import { useElementSelection } from "@/timeline/hooks/element/use-element-selection";
 import { useTimelineSeek } from "@/timeline/hooks/use-timeline-seek";
@@ -81,13 +91,26 @@ import { useInitialScrollBottom } from "@/timeline/hooks/use-initial-scroll-bott
 import { useTimelineResize } from "@/timeline/hooks/use-timeline-resize";
 import { useTimelineStore } from "@/timeline/timeline-store";
 import { useEditor } from "@/editor/use-editor";
-import { useScrollPosition } from "@/timeline/hooks/use-scroll-position";
+import { isWheelNotch, SmoothScroll } from "@/timeline/controllers/smooth-scroll";
+import { TimelineView, TimelineViewProvider } from "@/timeline/timeline-view";
+import { useStableCallback } from "@/hooks/use-stable-callback";
+import { closeGaps, lockTrack, selectAfterPlayhead } from "@/editing/actions";
+import { attempt } from "@/editing/components/attempt";
+import { PasteSettingsDialog } from "@/editing/components/paste-settings-dialog";
+import { ReplaceClipDialog } from "@/editing/components/replace-clip-dialog";
+import { useTrimCursor } from "@/editing/hooks/use-trim-cursor";
+import { ClipMenuItems } from "./clip-menu";
 import { useTimelinePlayhead } from "@/timeline/hooks/use-timeline-playhead";
 import { DragLine } from "./drag-line";
 import { invokeAction } from "@/actions";
+import { useActionHandler } from "@/actions/use-action-handler";
+import { TIMELINE_ZOOM_BUTTON_FACTOR } from "./interaction";
 import { resolveTimelineElementIntersections } from "./selection-hit-testing";
 import { cn } from "@/utils/ui";
 
+/** How much one wheel step may zoom, and how gently. */
+const WHEEL_ZOOM_MAX_PX = 60;
+const WHEEL_ZOOM_SOFTNESS_PX = 280;
 const TRACKS_CONTAINER_MAX_HEIGHT = 800;
 const FALLBACK_CONTAINER_WIDTH = 1000;
 const TRACKS_CONTAINER_HEIGHT = { min: 0, max: TRACKS_CONTAINER_MAX_HEIGHT };
@@ -150,15 +173,15 @@ export function Timeline() {
 	const [currentSnapPoint, setCurrentSnapPoint] = useState<SnapPoint | null>(
 		null,
 	);
+	const [view] = useState(() => new TimelineView());
+	useLayoutEffect(() => (tracksScrollRef.current ? view.attach(tracksScrollRef.current) : undefined), [view]);
 	const { width: tracksContainerWidth } = useContainerSize({
 		containerRef: tracksContainerRef,
 	});
 	const { height: timelineHeaderHeightValue } = useContainerSize({
 		containerRef: timelineHeaderRef,
 	});
-	const { viewportWidth: tracksViewportWidth } = useScrollPosition({
-		scrollRef: tracksScrollRef,
-	});
+	const { width: tracksViewportWidth } = useContainerSize({ containerRef: tracksScrollRef });
 
 	const handleSnapPointChange = useCallback((snapPoint: SnapPoint | null) => {
 		setCurrentSnapPoint(snapPoint);
@@ -173,8 +196,9 @@ export function Timeline() {
 
 	const savedViewState = editor.project.getTimelineViewState();
 
-	const { zoomLevel, setZoomLevel, handleWheel, saveScrollPosition } =
+	const { zoomLevel, setZoomLevel, glideTo, saveScrollPosition } =
 		useTimelineZoom({
+			view,
 			containerRef: timelineRef,
 			minZoom: minZoomLevel,
 			initialZoom: savedViewState?.zoomLevel,
@@ -199,108 +223,89 @@ export function Timeline() {
 		[tracks, expandedElementIds],
 	);
 
-	// Stable refs so the wheel listener never goes stale
-	const setZoomLevelRef = useRef(setZoomLevel);
-	useEffect(() => {
-		setZoomLevelRef.current = setZoomLevel;
-	}, [setZoomLevel]);
-
-	const saveScrollPositionRef = useRef(saveScrollPosition);
-	useEffect(() => {
-		saveScrollPositionRef.current = saveScrollPosition;
-	}, [saveScrollPosition]);
-
-	const minZoomLevelRef = useRef(minZoomLevel);
-	useEffect(() => {
-		minZoomLevelRef.current = minZoomLevel;
-	}, [minZoomLevel]);
-
 	// Pushes tracks scroll position to the two overflow:hidden followers
 	// (ruler and track labels). Called from the wheel handler (before paint,
 	// zero lag) and from onScroll on the tracks area (covers scrollbar drag).
 	const syncFollowers = useCallback(() => {
 		const tracks = tracksScrollRef.current;
 		if (!tracks) return;
+		view.update();
+		saveScrollPosition();
 		if (rulerScrollRef.current) {
 			rulerScrollRef.current.scrollLeft = tracks.scrollLeft;
 		}
 		if (trackLabelsScrollRef.current) {
 			trackLabelsScrollRef.current.scrollTop = tracks.scrollTop;
 		}
-	}, []);
+	}, [saveScrollPosition, view]);
 
-	// Single non-passive capture listener owns all wheel input. Prevents any
-	// native scroll or browser zoom from firing inside the timeline.
+	const fitTimeline = () => {
+		glideTo(getTimelineZoomToFit({ duration: timelineDuration, containerWidth }), {
+			anchor: { seconds: 0, x: 0 },
+		});
+	};
+	useActionHandler(
+		"timeline-zoom-in",
+		() => glideTo((previous) => previous * TIMELINE_ZOOM_BUTTON_FACTOR),
+		undefined,
+	);
+	useActionHandler(
+		"timeline-zoom-out",
+		() => glideTo((previous) => previous / TIMELINE_ZOOM_BUTTON_FACTOR),
+		undefined,
+	);
+	useActionHandler("timeline-zoom-fit", fitTimeline, undefined);
+
+	// One non-passive capture listener owns all wheel input: nothing inside the
+	// timeline may scroll or zoom the page on its own.
 	useEffect(() => {
 		const container = timelineRef.current;
 		if (!container) return;
+		const scroll = new SmoothScroll({
+			getElement: () => tracksScrollRef.current,
+			onMove: syncFollowers,
+		});
 
-		let pendingZoomDelta = 0;
-		let zoomRafId: ReturnType<typeof requestAnimationFrame> | null = null;
+		const onWheel = (event: WheelEvent) => {
+			event.preventDefault();
+			const scale = event.deltaMode === 1 ? 16 : 1;
+			const x = event.deltaX * scale;
+			const y = event.deltaY * scale;
 
-		const onWheel = (e: WheelEvent) => {
-			const isZoom = e.ctrlKey || e.metaKey;
-
-			if (isZoom) {
-				e.preventDefault();
-				const normalizedDelta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-				pendingZoomDelta += normalizedDelta;
-
-				if (zoomRafId === null) {
-					zoomRafId = requestAnimationFrame(() => {
-						const frameRawDelta = pendingZoomDelta;
-						const cappedDelta =
-							Math.sign(frameRawDelta) * Math.min(Math.abs(frameRawDelta), 30);
-						const zoomFactor = Math.exp(-cappedDelta / 300);
-						setZoomLevelRef.current((prev) => prev * zoomFactor);
-						pendingZoomDelta = 0;
-						zoomRafId = null;
-					});
-				}
+			if (event.ctrlKey || event.metaKey) {
+				scroll.stop();
+				const step = Math.sign(y) * Math.min(Math.abs(y), WHEEL_ZOOM_MAX_PX);
+				glideTo((zoom) => zoom * Math.exp(-step / WHEEL_ZOOM_SOFTNESS_PX), { clientX: event.clientX });
 				return;
 			}
 
 			const tracks = tracksScrollRef.current;
 			if (!tracks) return;
-
-			const isHorizontal =
-				e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY);
-
-			e.preventDefault();
-
-			if (isHorizontal) {
-				const raw =
-					Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-				const clamped =
-					Math.sign(raw) *
-					Math.min(Math.abs(raw), TIMELINE_HORIZONTAL_WHEEL_STEP_PX);
-				tracks.scrollLeft = Math.max(0, tracks.scrollLeft + clamped);
+			const isGliding = isWheelNotch(event);
+			// With every track in view a plain wheel has only one way to go.
+			const hasMoreTracks = tracks.scrollHeight > tracks.clientHeight + 1;
+			if (event.shiftKey || !hasMoreTracks || Math.abs(x) > Math.abs(y)) {
+				scroll.by({ x: Math.abs(x) > Math.abs(y) ? x : y, y: 0, isGliding });
 			} else {
-				tracks.scrollTop = Math.max(0, tracks.scrollTop + e.deltaY);
+				scroll.by({ x: 0, y, isGliding });
 			}
-
-			syncFollowers();
-			saveScrollPositionRef.current();
 		};
 
-		container.addEventListener("wheel", onWheel, {
-			passive: false,
-			capture: true,
-		});
+		container.addEventListener("wheel", onWheel, { passive: false, capture: true });
 		return () => {
 			container.removeEventListener("wheel", onWheel, { capture: true });
-			if (zoomRafId !== null) cancelAnimationFrame(zoomRafId);
+			scroll.stop();
 		};
-	}, [syncFollowers]);
+	}, [glideTo, syncFollowers]);
 
 	useInitialScrollBottom({
 		tracksScrollRef,
 		trackLabelsScrollRef,
-		onAfterScroll: () => saveScrollPositionRef.current(),
+		onAfterScroll: saveScrollPosition,
 		isReady: tracks.length > 0,
 	});
 
-	const { dragView, handleElementMouseDown, handleElementClick } =
+	const { dragView, isTrimming, handleElementMouseDown, handleElementClick } =
 		useElementInteraction({
 		zoomLevel,
 		tracksContainerRef,
@@ -309,6 +314,8 @@ export function Timeline() {
 		onSnapPointChange: handleSnapPointChange,
 	});
 	const isElementDragging = dragView.kind === "dragging";
+	const sectionRef = useRef<HTMLElement>(null);
+	useTrimCursor({ timelineRef: sectionRef, isTrimming });
 
 	const {
 		dragState: bookmarkDragState,
@@ -323,6 +330,7 @@ export function Timeline() {
 
 	const { handleRulerMouseDown: handlePlayheadRulerMouseDown } =
 		useTimelinePlayhead({
+			view,
 			zoomLevel,
 			rulerRef,
 			rulerScrollRef,
@@ -406,7 +414,7 @@ export function Timeline() {
 	const showSnapIndicator =
 		snappingEnabled &&
 		currentSnapPoint !== null &&
-		(isElementDragging || bookmarkDragState.isDragging || isResizing);
+		(isElementDragging || isTrimming || bookmarkDragState.isDragging || isResizing);
 
 	const {
 		handleTracksMouseDown,
@@ -428,18 +436,30 @@ export function Timeline() {
 	const timelineHeaderHeight =
 		timelineHeaderHeightValue + TIMELINE_CONTENT_TOP_PADDING_PX;
 
+	const handleRowMouseDown = useStableCallback((event: React.MouseEvent) => {
+		handleSelectionMouseDown(event);
+		handleTracksMouseDown(event);
+	});
+	const handleRowMouseUp = useStableCallback(handleTracksClick);
+	const shouldRowIgnoreClick = useStableCallback(shouldIgnoreClick);
+
 	return (
+		<TimelineViewProvider value={view}>
 		<section
-			className={
-				"panel bg-background relative flex h-full flex-col overflow-hidden rounded-sm border"
-			}
+			ref={sectionRef}
+			className={cn(
+				"panel relative flex h-full flex-col overflow-hidden",
+				isTrimming && "[&_*]:[cursor:var(--trim-cursor)]!",
+			)}
 			{...dragProps}
 			aria-label="Timeline"
 		>
 			<TimelineToolbar
 				zoomLevel={zoomLevel}
 				minZoom={minZoomLevel}
-				setZoomLevel={({ zoom }) => setZoomLevel(zoom)}
+				onZoomChange={setZoomLevel}
+				onZoomStep={(factor) => glideTo((previous) => previous * factor)}
+				onFit={fitTimeline}
 			/>
 
 			<div className="relative flex flex-1 overflow-hidden" ref={timelineRef}>
@@ -481,8 +501,6 @@ export function Timeline() {
 								zoomLevel={zoomLevel}
 								dynamicTimelineWidth={dynamicTimelineWidth}
 								rulerRef={rulerRef}
-								tracksScrollRef={rulerScrollRef}
-								handleWheel={handleWheel}
 								handleTimelineContentClick={handleRulerClick}
 								handleRulerTrackingMouseDown={handleRulerMouseDown}
 								handleRulerMouseDown={handlePlayheadRulerMouseDown}
@@ -492,7 +510,6 @@ export function Timeline() {
 								dynamicTimelineWidth={dynamicTimelineWidth}
 								dragState={bookmarkDragState}
 								onBookmarkMouseDown={handleBookmarkMouseDown}
-								handleWheel={handleWheel}
 								handleTimelineContentClick={handleRulerClick}
 								handleRulerTrackingMouseDown={handleRulerMouseDown}
 								handleRulerMouseDown={handlePlayheadRulerMouseDown}
@@ -503,10 +520,7 @@ export function Timeline() {
 					<ScrollArea
 						className="flex-1"
 						ref={tracksScrollRef}
-						onScroll={() => {
-							syncFollowers();
-							saveScrollPosition();
-						}}
+						onScroll={syncFollowers}
 					>
 						<div
 							className="flex min-h-full flex-col"
@@ -551,12 +565,9 @@ export function Timeline() {
 										onResizeStart={handleResizeStart}
 										onElementMouseDown={handleElementMouseDown}
 										onElementClick={handleElementClick}
-										onTrackMouseDown={(event) => {
-											handleSelectionMouseDown(event);
-											handleTracksMouseDown(event);
-										}}
-										onTrackMouseUp={handleTracksClick}
-										shouldIgnoreClick={shouldIgnoreClick}
+										onTrackMouseDown={handleRowMouseDown}
+										onTrackMouseUp={handleRowMouseUp}
+										shouldIgnoreClick={shouldRowIgnoreClick}
 										isDragOver={isDragOver}
 										dropTarget={dropTarget}
 									/>
@@ -571,6 +582,12 @@ export function Timeline() {
 							/>
 						</div>
 					</ScrollArea>
+
+					<TimelineSkimLine
+						areaRef={tracksContainerRef}
+						tracksScrollRef={tracksScrollRef}
+						zoomLevel={zoomLevel}
+					/>
 
 					<TimelinePlayhead
 						zoomLevel={zoomLevel}
@@ -594,10 +611,13 @@ export function Timeline() {
 				/>
 			</div>
 		</section>
+		<PasteSettingsDialog />
+		<ReplaceClipDialog />
+		</TimelineViewProvider>
 	);
 }
 
-function TrackLabelsPanel({
+const TrackLabelsPanel = memo(function TrackLabelsPanel({
 	trackLabelsRef,
 	trackLabelsScrollRef,
 	timelineHeaderHeight,
@@ -636,7 +656,7 @@ function TrackLabelsPanel({
 
 	return (
 		<div
-			className="flex shrink-0 flex-col border-r"
+			className="flex shrink-0 flex-col"
 			style={{ width: `${TIMELINE_TRACK_LABELS_COLUMN_WIDTH_PX}px` }}
 		>
 			<div
@@ -670,6 +690,10 @@ function TrackLabelsPanel({
 											className="flex shrink-0 items-center justify-end gap-2 px-3"
 											style={{ height: `${baseHeight}px` }}
 										>
+											<LockToggle
+												track={track}
+												onClick={() => attempt(() => lockTrack({ editor, trackId: track.id }))}
+											/>
 											{canTrackHaveAudio(track) && (
 												<TrackToggleIcon
 													isOff={track.muted}
@@ -711,14 +735,18 @@ function TrackLabelsPanel({
 				</div>
 			</div>
 			<div
-				className="bg-background shrink-0"
+				className="shrink-0"
 				style={{
 					height: hasHorizontalScrollbar ? TIMELINE_SCROLLBAR_SIZE_PX : 0,
 				}}
 			/>
 		</div>
 	);
-}
+});
+
+/** The mouse goes through the clips of a locked track to the track itself, as if it were empty. */
+const LOCKED_TRACK_ROW_CLASS =
+	"[&_[data-element-id]]:pointer-events-none [&_[data-element-id]]:opacity-60 [&_[data-element-id]_*]:pointer-events-none!";
 
 function TimelineTrackRows({
 	mainTrackId,
@@ -751,7 +779,6 @@ function TimelineTrackRows({
 	isDragOver: boolean;
 	dropTarget: DropTarget | null;
 }) {
-	const timeline = useEditor((e) => e.timeline);
 	const scene = useEditor((e) => e.scenes.getActiveSceneOrNull());
 	const tracks = useMemo<TimelineTrack[]>(
 		() =>
@@ -765,6 +792,16 @@ function TimelineTrackRows({
 		() => new Set(selectedElements.map((el) => el.trackId)),
 		[selectedElements],
 	);
+	const selectedIds = useMemo(
+		() => new Set(selectedElements.map((el) => el.elementId)),
+		[selectedElements],
+	);
+	const mediaAssets = useEditor((e) => e.media.getAssets());
+	const mediaById = useMemo(
+		() => new Map(mediaAssets.map((asset) => [asset.id, asset])),
+		[mediaAssets],
+	);
+	const previewTracks = useEditor((e) => e.timeline.getPreviewTracks());
 
 	const expandedElementIds = useTimelineStore((s) => s.expandedElementIds);
 
@@ -805,22 +842,35 @@ function TimelineTrackRows({
 	return (
 		<>
 			{sortedTracks.map(({ track, index }) => (
-				<ContextMenu key={track.id}>
-					<ContextMenuTrigger asChild>
-						<div
-							className={cn(
-								"absolute right-0 left-0 transition-colors",
-								tracksWithSelection.has(track.id) && SELECTED_TRACK_ROW_CLASS,
-							)}
-							style={{
-								top: `${TIMELINE_CONTENT_TOP_PADDING_PX + getCumulativeHeightBefore({ tracks, trackIndex: index, getExtraHeight: getTrackExpansionHeight })}px`,
-								height: `${getTrackHeight({ type: track.type }) + getTrackExpansionHeight(index)}px`,
-							}}
-						>
+				<TrackRowMenu
+					key={track.id}
+					track={track}
+					isMain={track.id === mainTrackId}
+					mediaById={mediaById}
+					className={cn(
+						"track-row absolute right-0 left-0",
+						tracksWithSelection.has(track.id) && SELECTED_TRACK_ROW_CLASS,
+						track.locked && LOCKED_TRACK_ROW_CLASS,
+					)}
+					style={{
+						top: `${TIMELINE_CONTENT_TOP_PADDING_PX + getCumulativeHeightBefore({ tracks, trackIndex: index, getExtraHeight: getTrackExpansionHeight })}px`,
+						height: `${getTrackHeight({ type: track.type }) + getTrackExpansionHeight(index)}px`,
+					}}
+				>
 							<TimelineTrackContent
 								track={track}
+								previewTrack={
+									previewTracks ? findTrackInSceneTracks({ tracks: previewTracks, trackId: track.id }) : null
+								}
+								mediaById={mediaById}
+								selectedIds={selectedIds}
 								zoomLevel={zoomLevel}
-								dragView={dragView}
+								dragView={
+									dragView.kind === "dragging" &&
+									track.elements.some((element) => dragView.memberTimeOffsets.has(element.id))
+										? dragView
+										: null
+								}
 								onResizeStart={onResizeStart}
 								onElementMouseDown={onElementMouseDown}
 								onElementClick={onElementClick}
@@ -833,56 +883,109 @@ function TimelineTrackRows({
 										: null
 								}
 							/>
-						</div>
-					</ContextMenuTrigger>
-					<ContextMenuContent className="w-40">
-						<ContextMenuItem
-							icon={<HugeiconsIcon icon={TaskAdd02Icon} />}
-							onClick={(event: React.MouseEvent) => {
-								event.stopPropagation();
-								invokeAction("paste-copied");
-							}}
-						>
-							Paste elements
-						</ContextMenuItem>
-						<ContextMenuItem
-							icon={<HugeiconsIcon icon={VolumeHighIcon} />}
-							onClick={(event: React.MouseEvent) => {
-								event.stopPropagation();
-								timeline.toggleTrackMute({ trackId: track.id });
-							}}
-						>
-							{canTrackHaveAudio(track) && track.muted
-								? "Unmute track"
-								: "Mute track"}
-						</ContextMenuItem>
-						<ContextMenuItem
-							icon={<HugeiconsIcon icon={ViewIcon} />}
-							onClick={(event: React.MouseEvent) => {
-								event.stopPropagation();
-								timeline.toggleTrackVisibility({ trackId: track.id });
-							}}
-						>
-							{canTrackBeHidden(track) && track.hidden
-								? "Show track"
-								: "Hide track"}
-						</ContextMenuItem>
-						{track.id !== mainTrackId && (
-							<ContextMenuItem
-								icon={<HugeiconsIcon icon={Delete02Icon} />}
-								onClick={(event: React.MouseEvent) => {
-									event.stopPropagation();
-									timeline.removeTrack({ trackId: track.id });
-								}}
-								variant="destructive"
-							>
-								Delete track
-							</ContextMenuItem>
-						)}
-					</ContextMenuContent>
-				</ContextMenu>
+				</TrackRowMenu>
 			))}
 		</>
+	);
+}
+
+/** A track's row and its right-click menu, which is about the clip under the mouse if there is one. */
+function TrackRowMenu({
+	track,
+	isMain,
+	mediaById,
+	children,
+	...rowProps
+}: {
+	track: TimelineTrack;
+	isMain: boolean;
+	mediaById: ReadonlyMap<string, MediaAsset>;
+	children: ReactNode;
+} & Pick<React.ComponentProps<"div">, "className" | "style">) {
+	const [clipId, setClipId] = useState<string | null>(null);
+	const clip: TimelineElement | undefined = track.elements.find((element) => element.id === clipId);
+
+	return (
+		<ContextMenu>
+			<ContextMenuTrigger asChild>
+				{/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- only notes which clip the menu is for */}
+				<div
+					{...rowProps}
+					onContextMenu={(event) => {
+						const target = (event.target as HTMLElement).closest<HTMLElement>("[data-element-id]");
+						setClipId(target?.dataset.elementId ?? null);
+					}}
+				>
+					{children}
+				</div>
+			</ContextMenuTrigger>
+			<ContextMenuContent className={clip ? "w-64" : "w-44"}>
+				{clip ? (
+					<ClipMenuItems
+						element={clip}
+						track={track}
+						mediaAsset={hasMediaId(clip) ? (mediaById.get(clip.mediaId) ?? null) : null}
+					/>
+				) : (
+					<TrackMenuItems track={track} isMain={isMain} />
+				)}
+			</ContextMenuContent>
+		</ContextMenu>
+	);
+}
+
+function TrackMenuItems({ track, isMain }: { track: TimelineTrack; isMain: boolean }) {
+	const editor = useEditor();
+	const { timeline } = editor;
+	const items = [
+		{ label: "Paste", icon: TaskAdd02Icon, run: () => invokeAction("paste-copied") },
+		canTrackHaveAudio(track) && {
+			label: track.muted ? "Unmute track" : "Mute track",
+			icon: VolumeHighIcon,
+			run: () => timeline.toggleTrackMute({ trackId: track.id }),
+		},
+		canTrackBeHidden(track) && {
+			label: track.hidden ? "Show track" : "Hide track",
+			icon: ViewIcon,
+			run: () => timeline.toggleTrackVisibility({ trackId: track.id }),
+		},
+		!track.locked && track.elements.length > 0 && {
+			label: "Select clips after playhead",
+			icon: ArrowRight02Icon,
+			run: () => attempt(() => selectAfterPlayhead({ editor, trackId: track.id })),
+		},
+		!track.locked && track.elements.length > 1 && {
+			label: "Close gaps",
+			icon: ArrowShrink01Icon,
+			run: () => attempt(() => closeGaps({ editor, trackId: track.id })),
+		},
+		{
+			label: track.locked ? "Unlock track" : "Lock track",
+			icon: track.locked ? SquareUnlock01Icon : SquareLock01Icon,
+			run: () => attempt(() => lockTrack({ editor, trackId: track.id })),
+		},
+		!isMain && !track.locked && {
+			label: "Delete track",
+			icon: Delete02Icon,
+			run: () => timeline.removeTrack({ trackId: track.id }),
+			variant: "destructive" as const,
+		},
+	];
+	return items.map(
+		(item) =>
+			item && (
+				<ContextMenuItem
+					key={item.label}
+					icon={<HugeiconsIcon icon={item.icon} />}
+					variant={"variant" in item ? item.variant : undefined}
+					onClick={(event: React.MouseEvent) => {
+						event.stopPropagation();
+						item.run();
+					}}
+				>
+					{item.label}
+				</ContextMenuItem>
+			),
 	);
 }
 
@@ -901,6 +1004,27 @@ function TimelineGutter({
 
 function TrackIcon({ track }: { track: TimelineTrack }) {
 	return <>{TRACK_ICONS[track.type]}</>;
+}
+
+/** Always there on a locked track, on the others under the mouse or the keyboard. */
+function LockToggle({ track, onClick }: { track: TimelineTrack; onClick: () => void }) {
+	const label = `${track.locked ? "Unlock" : "Lock"} ${track.name}`;
+	return (
+		<button
+			type="button"
+			aria-label={label}
+			title={track.locked ? "Unlock track" : "Lock track, so nothing on it changes"}
+			onClick={onClick}
+			className={cn(
+				"focus-visible:ring-ring cursor-pointer rounded-sm outline-hidden focus-visible:ring-1",
+				track.locked
+					? "text-foreground"
+					: "text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+			)}
+		>
+			<HugeiconsIcon icon={track.locked ? SquareLock01Icon : SquareUnlock01Icon} className="size-4" />
+		</button>
+	);
 }
 
 function TrackToggleIcon({
@@ -940,7 +1064,7 @@ function PropertyTree({ rows }: { rows: ExpandedRow[] }) {
 			{rows.map((row) => (
 				<div
 					key={row.propertyPath}
-					className={cn("flex shrink-0 items-center px-3 bg-muted/50")}
+					className={cn("flex shrink-0 items-center px-3 bg-accent/40")}
 					style={{ height: `${KEYFRAME_LANE_HEIGHT_PX}px` }}
 				>
 					<span className="text-muted-foreground truncate text-xs leading-none">

@@ -2,6 +2,8 @@ import { resolveGraphicParamsAtTime } from "@/animation";
 import type { ElementAnimations } from "@/animation/types";
 import { buildDefaultParamValues } from "@/params/registry";
 import type { ParamValues } from "@/params";
+import type { Transform } from "@/rendering";
+import { displaySizeParams } from "./display-size";
 import { graphicsRegistry } from "./registry";
 import {
 	registerDefaultGraphics,
@@ -17,6 +19,7 @@ import {
 } from "./types";
 
 const graphicPreviewUrlCache = new Map<string, string>();
+const PREVIEW_SIZE = 512;
 
 const FALLBACK_CORNER_RADIUS_RATIO = 0.2;
 const FALLBACK_FILL_OPACITY = 0.08;
@@ -98,10 +101,35 @@ export function resolveGraphicElementParamsAtTime({
 	});
 }
 
+/** Everything a graphic needs to draw itself at one moment, ready to be compared with the last frame's. */
+export function prepareGraphicParams({
+	definitionId,
+	params,
+	transform,
+	motionScale,
+	canvas,
+	seconds,
+	duration,
+}: {
+	definitionId: string;
+	params: ParamValues;
+	transform: Transform;
+	motionScale: number;
+	canvas: { width: number; height: number };
+	seconds: number;
+	duration: number;
+}): ParamValues {
+	const definition = getGraphicDefinition({ definitionId });
+	return {
+		...(definition.prepare?.({ params, seconds, duration }) ?? params),
+		...displaySizeParams({ definition, transform, motionScale, canvas }),
+	};
+}
+
 export function buildGraphicPreviewUrl({
 	definitionId,
 	params,
-	size = DEFAULT_GRAPHIC_SOURCE_SIZE,
+	size = PREVIEW_SIZE,
 }: {
 	definitionId: string;
 	params?: ParamValues;

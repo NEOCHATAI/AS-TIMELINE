@@ -1,7 +1,10 @@
 import type { FrameRate } from "opencut-wasm";
+import { frameTap } from "./frame-tap";
 import type { AnyBaseNode } from "./nodes/base-node";
 import { createCanvasSurface } from "./canvas-utils";
 import { buildFrameDescriptor } from "./compositor/frame-descriptor";
+import { inTurn } from "./compositor/in-turn";
+import { drawNestedClips } from "./nested/nested-picture";
 import { wasmCompositor } from "./compositor/wasm-compositor";
 import { resolveRenderTree } from "./resolve";
 import {
@@ -50,11 +53,17 @@ export class CanvasRenderer {
 		this.context = surface.context;
 	}
 
-	async render({ node, time }: { node: AnyBaseNode; time: number }) {
+	/** `present` gets the canvas while the picture is on it. */
+	async render({ node, time, present }: { node: AnyBaseNode; time: number; present?: (canvas: HTMLCanvasElement) => void }) {
 		await measureSpanAsync({
 			name: "resolve",
 			fn: () => resolveRenderTree({ node, renderer: this, time }),
 		});
+		await inTurn(() => this.draw({ node, present }));
+	}
+
+	private async draw({ node, present }: { node: AnyBaseNode; present?: (canvas: HTMLCanvasElement) => void }) {
+		await drawNestedClips({ node, renderer: this });
 		const { frame, textures } = await measureSpanAsync({
 			name: "buildFrame",
 			fn: () => buildFrameDescriptor({ node, renderer: this }),
@@ -71,6 +80,9 @@ export class CanvasRenderer {
 			name: "renderFrame",
 			fn: () => wasmCompositor.render(frame),
 		});
+		// The picture can only be read back while it is fresh, so listeners copy it now.
+		if (frameTap.isActive()) frameTap.emit(wasmCompositor.getCanvas());
+		present?.(wasmCompositor.getCanvas());
 	}
 
 	async renderToCanvas({
@@ -82,23 +94,19 @@ export class CanvasRenderer {
 		time: number;
 		targetCanvas: HTMLCanvasElement;
 	}) {
-		await this.render({ node, time });
-
 		const ctx = targetCanvas.getContext("2d");
 		if (!ctx) {
 			throw new Error("Failed to get target canvas context");
 		}
 
-		measureSpanSync({
-			name: "drawImage",
-			fn: () =>
-				ctx.drawImage(
-					wasmCompositor.getCanvas(),
-					0,
-					0,
-					targetCanvas.width,
-					targetCanvas.height,
-				),
+		await this.render({
+			node,
+			time,
+			present: (canvas) =>
+				measureSpanSync({
+					name: "drawImage",
+					fn: () => ctx.drawImage(canvas, 0, 0, targetCanvas.width, targetCanvas.height),
+				}),
 		});
 		onRenderPerfFrameComplete();
 	}

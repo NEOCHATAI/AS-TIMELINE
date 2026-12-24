@@ -1,4 +1,4 @@
-import { MAX_FEATHER } from "@/masks/feather";
+import { MAX_EXPANSION, MAX_FEATHER } from "@/masks/feather";
 import type { ParamDefinition } from "@/params";
 import type {
 	BaseMaskParams,
@@ -39,6 +39,25 @@ export const BASE_MASK_PARAM_DEFINITIONS: ParamDefinition<
 		max: MAX_FEATHER,
 		step: 1,
 		unit: "percent",
+	},
+	{
+		key: "expansion",
+		label: "Expand",
+		type: "number",
+		default: 0,
+		min: -MAX_EXPANSION,
+		max: MAX_EXPANSION,
+		step: 1,
+	},
+	{
+		key: "opacity",
+		label: "Opacity",
+		type: "number",
+		default: 1,
+		min: 0,
+		max: 100,
+		step: 1,
+		displayMultiplier: 100,
 	},
 	{
 		key: "strokeWidth",

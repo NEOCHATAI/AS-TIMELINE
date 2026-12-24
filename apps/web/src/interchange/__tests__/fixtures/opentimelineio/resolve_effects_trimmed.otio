@@ -1,0 +1,2152 @@
+{
+ "OTIO_SCHEMA": "Timeline.1",
+ "metadata": {
+  "Resolve_OTIO": {
+   "Resolve OTIO Meta Version": "1.0"
+  }
+ },
+ "name": "",
+ "global_start_time": {
+  "OTIO_SCHEMA": "RationalTime.1",
+  "rate": 24,
+  "value": 86400
+ },
+ "tracks": {
+  "OTIO_SCHEMA": "Stack.1",
+  "metadata": {},
+  "name": "",
+  "source_range": null,
+  "effects": [],
+  "markers": [],
+  "enabled": true,
+  "children": [
+   {
+    "OTIO_SCHEMA": "Track.1",
+    "metadata": {
+     "Resolve_OTIO": {
+      "Locked": false
+     }
+    },
+    "name": "Video 1",
+    "source_range": null,
+    "effects": [],
+    "markers": [],
+    "enabled": true,
+    "children": [
+     {
+      "OTIO_SCHEMA": "Clip.2",
+      "metadata": {
+       "Resolve_OTIO": {}
+      },
+      "name": "Picchu_V7_310821_0003.png",
+      "source_range": {
+       "OTIO_SCHEMA": "TimeRange.1",
+       "duration": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 444
+       },
+       "start_time": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 0
+       }
+      },
+      "effects": [
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Transform",
+          "Enabled": true,
+          "Name": "Transform",
+          "Parameters": [
+           {
+            "Default Parameter Value": 1,
+            "Key Frames": {
+             "3": {
+              "Value": 2.110382080078125,
+              "Variant Type": "Double"
+             },
+             "424": {
+              "InBez": {
+               "InBez": [
+                -49.75,
+                0
+               ],
+               "Variant Type": "POINTF"
+              },
+              "Value": 1.5003825426101685,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "transformationZoomX",
+            "Parameter Value": 1.1899998188018799,
+            "Variant Type": "Double",
+            "maxValue": 100,
+            "minValue": 0
+           },
+           {
+            "Default Parameter Value": 1,
+            "Key Frames": {
+             "3": {
+              "Value": 2.110382080078125,
+              "Variant Type": "Double"
+             },
+             "424": {
+              "InBez": {
+               "InBez": [
+                -49.75,
+                0
+               ],
+               "Variant Type": "POINTF"
+              },
+              "Value": 1.5003825426101685,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "transformationZoomY",
+            "Parameter Value": 1.1899998188018799,
+            "Variant Type": "Double",
+            "maxValue": 100,
+            "minValue": 0
+           },
+           {
+            "Default Parameter Value": 0,
+            "Key Frames": {
+             "3": {
+              "Value": -0.2515834867954254,
+              "Variant Type": "Double"
+             },
+             "203": {
+              "InBez": {
+               "InBez": [
+                -50,
+                -0.009602577785650889
+               ],
+               "Variant Type": "POINTF"
+              },
+              "OutBez": {
+               "OutBez": [
+                50,
+                0.009602577785653163
+               ],
+               "Variant Type": "POINTF"
+              },
+              "Value": -0.2515834867954254,
+              "Variant Type": "Double"
+             },
+             "424": {
+              "InBez": {
+               "InBez": [
+                -55.25,
+                -0.12587182223796844
+               ],
+               "Variant Type": "POINTF"
+              },
+              "Value": 0.25190380215644836,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "transformationPan",
+            "Parameter Value": 0,
+            "Variant Type": "Double",
+            "maxValue": 4,
+            "minValue": -4
+           },
+           {
+            "Default Parameter Value": 0,
+            "Key Frames": {
+             "3": {
+              "Value": 0.02886868268251419,
+              "Variant Type": "Double"
+             },
+             "203": {
+              "InBez": {
+               "InBez": [
+                -50,
+                -0.03884801547974348
+               ],
+               "Variant Type": "POINTF"
+              },
+              "OutBez": {
+               "OutBez": [
+                50,
+                0.03884801547974348
+               ],
+               "Variant Type": "POINTF"
+              },
+              "Value": 0.17423609438984522,
+              "Variant Type": "Double"
+             },
+             "424": {
+              "InBez": {
+               "InBez": [
+                -55.25,
+                -0.041354178032654176
+               ],
+               "Variant Type": "POINTF"
+              },
+              "Value": 0.33965280652046204,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "transformationTilt",
+            "Parameter Value": 0.11501597613096237,
+            "Variant Type": "Double",
+            "maxValue": 4,
+            "minValue": -4
+           }
+          ],
+          "Type": 2
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Cropping",
+          "Enabled": true,
+          "Name": "Cropping",
+          "Parameters": [],
+          "Type": 3
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Dynamic Zoom",
+          "Enabled": false,
+          "Name": "Dynamic Zoom",
+          "Parameters": [
+           {
+            "Default Parameter Value": [
+             0,
+             0
+            ],
+            "Key Frames": {
+             "-85200": {
+              "Value": [
+               0,
+               0
+              ],
+              "Variant Type": "POINTF"
+             },
+             "-86200": {
+              "Value": [
+               0,
+               0
+              ],
+              "Variant Type": "POINTF"
+             }
+            },
+            "Parameter ID": "dynamicZoomCenter",
+            "Parameter Value": [
+             0,
+             0
+            ],
+            "Variant Type": "POINTF"
+           },
+           {
+            "Default Parameter Value": 1,
+            "Key Frames": {
+             "-85200": {
+              "Value": 1,
+              "Variant Type": "Double"
+             },
+             "-86200": {
+              "Value": 0.8,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "dynamicZoomScale",
+            "Parameter Value": 1,
+            "Variant Type": "Double",
+            "maxValue": 100,
+            "minValue": 0.01
+           }
+          ],
+          "Type": 59
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Composite",
+          "Enabled": true,
+          "Name": "Composite",
+          "Parameters": [],
+          "Type": 1
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Lens Correction",
+          "Enabled": true,
+          "Name": "Lens Correction",
+          "Parameters": [],
+          "Type": 43
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Retime and Scaling",
+          "Enabled": true,
+          "Name": "Retime and Scaling",
+          "Parameters": [],
+          "Type": 22
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Video Faders",
+          "Enabled": true,
+          "Name": "Video Faders",
+          "Parameters": [],
+          "Type": 36
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       }
+      ],
+      "markers": [],
+      "enabled": true,
+      "media_references": {
+       "DEFAULT_MEDIA": {
+        "OTIO_SCHEMA": "ExternalReference.1",
+        "metadata": {},
+        "name": "Picchu_V7_310821_0003.png",
+        "available_range": {
+         "OTIO_SCHEMA": "TimeRange.1",
+         "duration": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 1
+         },
+         "start_time": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 0
+         }
+        },
+        "available_image_bounds": null,
+        "target_url": "/Volumes/Media/Picchu_V7_310821_0003.png"
+       }
+      },
+      "active_media_reference_key": "DEFAULT_MEDIA"
+     },
+     {
+      "OTIO_SCHEMA": "Transition.1",
+      "metadata": {
+       "Resolve_OTIO": {
+        "Effects": {
+         "Effect Name": "Cross Fade 0 dB",
+         "Enabled": true,
+         "Name": "Cross Fade",
+         "Parameters": [],
+         "Type": 40
+        },
+        "Transition Type": "Cross Fade 0DB"
+       }
+      },
+      "name": "Cross Fade 0 dB",
+      "in_offset": {
+       "OTIO_SCHEMA": "RationalTime.1",
+       "rate": 24,
+       "value": 30
+      },
+      "out_offset": {
+       "OTIO_SCHEMA": "RationalTime.1",
+       "rate": 24,
+       "value": 30
+      },
+      "transition_type": "SMPTE_Dissolve"
+     },
+     {
+      "OTIO_SCHEMA": "Clip.2",
+      "metadata": {
+       "Resolve_OTIO": {}
+      },
+      "name": "Picchu_V7_310821_0005.png",
+      "source_range": {
+       "OTIO_SCHEMA": "TimeRange.1",
+       "duration": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 56
+       },
+       "start_time": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 0
+       }
+      },
+      "effects": [],
+      "markers": [],
+      "enabled": true,
+      "media_references": {
+       "DEFAULT_MEDIA": {
+        "OTIO_SCHEMA": "ExternalReference.1",
+        "metadata": {},
+        "name": "Picchu_V7_310821_0005.png",
+        "available_range": {
+         "OTIO_SCHEMA": "TimeRange.1",
+         "duration": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 1
+         },
+         "start_time": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 0
+         }
+        },
+        "available_image_bounds": null,
+        "target_url": "/Volumes/Media/Picchu_V7_310821_0005.png"
+       }
+      },
+      "active_media_reference_key": "DEFAULT_MEDIA"
+     },
+     {
+      "OTIO_SCHEMA": "Clip.2",
+      "metadata": {
+       "Resolve_OTIO": {}
+      },
+      "name": "Picchu_V7_310821_0006.png",
+      "source_range": {
+       "OTIO_SCHEMA": "TimeRange.1",
+       "duration": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 13
+       },
+       "start_time": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 0
+       }
+      },
+      "effects": [],
+      "markers": [],
+      "enabled": true,
+      "media_references": {
+       "DEFAULT_MEDIA": {
+        "OTIO_SCHEMA": "ExternalReference.1",
+        "metadata": {},
+        "name": "Picchu_V7_310821_0006.png",
+        "available_range": {
+         "OTIO_SCHEMA": "TimeRange.1",
+         "duration": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 1
+         },
+         "start_time": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 0
+         }
+        },
+        "available_image_bounds": null,
+        "target_url": "/Volumes/Media/Picchu_V7_310821_0006.png"
+       }
+      },
+      "active_media_reference_key": "DEFAULT_MEDIA"
+     }
+    ],
+    "kind": "Video"
+   },
+   {
+    "OTIO_SCHEMA": "Track.1",
+    "metadata": {
+     "Resolve_OTIO": {
+      "Locked": false
+     }
+    },
+    "name": "Video 2",
+    "source_range": null,
+    "effects": [],
+    "markers": [],
+    "enabled": true,
+    "children": [
+     {
+      "OTIO_SCHEMA": "Clip.2",
+      "metadata": {
+       "Resolve_OTIO": {}
+      },
+      "name": "A_title.png",
+      "source_range": {
+       "OTIO_SCHEMA": "TimeRange.1",
+       "duration": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 444
+       },
+       "start_time": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 0
+       }
+      },
+      "effects": [
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Transform",
+          "Enabled": true,
+          "Name": "Transform",
+          "Parameters": [
+           {
+            "Default Parameter Value": 1,
+            "Key Frames": {
+             "3": {
+              "Value": 2.110382080078125,
+              "Variant Type": "Double"
+             },
+             "424": {
+              "InBez": {
+               "InBez": [
+                -49.75,
+                0
+               ],
+               "Variant Type": "POINTF"
+              },
+              "Value": 1.5003825426101685,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "transformationZoomX",
+            "Parameter Value": 1,
+            "Variant Type": "Double",
+            "maxValue": 100,
+            "minValue": 0
+           },
+           {
+            "Default Parameter Value": 1,
+            "Key Frames": {
+             "3": {
+              "Value": 2.110382080078125,
+              "Variant Type": "Double"
+             },
+             "424": {
+              "InBez": {
+               "InBez": [
+                -49.75,
+                0
+               ],
+               "Variant Type": "POINTF"
+              },
+              "Value": 1.5003825426101685,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "transformationZoomY",
+            "Parameter Value": 1,
+            "Variant Type": "Double",
+            "maxValue": 100,
+            "minValue": 0
+           },
+           {
+            "Default Parameter Value": 0,
+            "Key Frames": {
+             "3": {
+              "Value": -0.2515834867954254,
+              "Variant Type": "Double"
+             },
+             "203": {
+              "InBez": {
+               "InBez": [
+                -50,
+                -0.009602577785650889
+               ],
+               "Variant Type": "POINTF"
+              },
+              "OutBez": {
+               "OutBez": [
+                50,
+                0.009602577785653163
+               ],
+               "Variant Type": "POINTF"
+              },
+              "Value": -0.2515834867954254,
+              "Variant Type": "Double"
+             },
+             "424": {
+              "InBez": {
+               "InBez": [
+                -55.25,
+                -0.12587182223796844
+               ],
+               "Variant Type": "POINTF"
+              },
+              "Value": 0.25190380215644836,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "transformationPan",
+            "Parameter Value": 0,
+            "Variant Type": "Double",
+            "maxValue": 4,
+            "minValue": -4
+           },
+           {
+            "Default Parameter Value": 0,
+            "Key Frames": {
+             "3": {
+              "Value": 0.02886868268251419,
+              "Variant Type": "Double"
+             },
+             "203": {
+              "InBez": {
+               "InBez": [
+                -50,
+                -0.03884801547974348
+               ],
+               "Variant Type": "POINTF"
+              },
+              "OutBez": {
+               "OutBez": [
+                50,
+                0.03884801547974348
+               ],
+               "Variant Type": "POINTF"
+              },
+              "Value": 0.17423609438984522,
+              "Variant Type": "Double"
+             },
+             "424": {
+              "InBez": {
+               "InBez": [
+                -55.25,
+                -0.041354178032654176
+               ],
+               "Variant Type": "POINTF"
+              },
+              "Value": 0.33965280652046204,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "transformationTilt",
+            "Parameter Value": 0,
+            "Variant Type": "Double",
+            "maxValue": 4,
+            "minValue": -4
+           }
+          ],
+          "Type": 2
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Cropping",
+          "Enabled": true,
+          "Name": "Cropping",
+          "Parameters": [],
+          "Type": 3
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Dynamic Zoom",
+          "Enabled": false,
+          "Name": "Dynamic Zoom",
+          "Parameters": [
+           {
+            "Default Parameter Value": [
+             0,
+             0
+            ],
+            "Key Frames": {
+             "-85212": {
+              "Value": [
+               0,
+               0
+              ],
+              "Variant Type": "POINTF"
+             },
+             "-86212": {
+              "Value": [
+               0,
+               0
+              ],
+              "Variant Type": "POINTF"
+             }
+            },
+            "Parameter ID": "dynamicZoomCenter",
+            "Parameter Value": [
+             0,
+             0
+            ],
+            "Variant Type": "POINTF"
+           },
+           {
+            "Default Parameter Value": 1,
+            "Key Frames": {
+             "-85212": {
+              "Value": 1,
+              "Variant Type": "Double"
+             },
+             "-86212": {
+              "Value": 0.8,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "dynamicZoomScale",
+            "Parameter Value": 1,
+            "Variant Type": "Double",
+            "maxValue": 100,
+            "minValue": 0.01
+           }
+          ],
+          "Type": 59
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Composite",
+          "Enabled": true,
+          "Name": "Composite",
+          "Parameters": [
+           {
+            "Default Parameter Value": 100,
+            "Key Frames": {
+             "73": {
+              "Value": 0,
+              "Variant Type": "Double"
+             },
+             "98": {
+              "Value": 100,
+              "Variant Type": "Double"
+             },
+             "316": {
+              "Value": 100,
+              "Variant Type": "Double"
+             },
+             "370": {
+              "Value": 0,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "opacity",
+            "Parameter Value": 0,
+            "Variant Type": "Double",
+            "maxValue": 100,
+            "minValue": 0
+           }
+          ],
+          "Type": 1
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Lens Correction",
+          "Enabled": true,
+          "Name": "Lens Correction",
+          "Parameters": [],
+          "Type": 43
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Retime and Scaling",
+          "Enabled": true,
+          "Name": "Retime and Scaling",
+          "Parameters": [],
+          "Type": 22
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Video Faders",
+          "Enabled": true,
+          "Name": "Video Faders",
+          "Parameters": [],
+          "Type": 36
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       }
+      ],
+      "markers": [],
+      "enabled": true,
+      "media_references": {
+       "DEFAULT_MEDIA": {
+        "OTIO_SCHEMA": "ExternalReference.1",
+        "metadata": {},
+        "name": "A_title.png",
+        "available_range": {
+         "OTIO_SCHEMA": "TimeRange.1",
+         "duration": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 1
+         },
+         "start_time": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 0
+         }
+        },
+        "available_image_bounds": null,
+        "target_url": "/Volumes/Media/A_title.png"
+       }
+      },
+      "active_media_reference_key": "DEFAULT_MEDIA"
+     },
+     {
+      "OTIO_SCHEMA": "Gap.1",
+      "metadata": {},
+      "name": "",
+      "source_range": {
+       "OTIO_SCHEMA": "TimeRange.1",
+       "duration": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 681
+       },
+       "start_time": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 0
+       }
+      },
+      "effects": [],
+      "markers": [],
+      "enabled": true
+     }
+    ],
+    "kind": "Video"
+   },
+   {
+    "OTIO_SCHEMA": "Track.1",
+    "metadata": {
+     "Resolve_OTIO": {
+      "Locked": false
+     }
+    },
+    "name": "Video 3",
+    "source_range": null,
+    "effects": [],
+    "markers": [],
+    "enabled": true,
+    "children": [
+     {
+      "OTIO_SCHEMA": "Clip.2",
+      "metadata": {
+       "Resolve_OTIO": {}
+      },
+      "name": "_bar.png",
+      "source_range": {
+       "OTIO_SCHEMA": "TimeRange.1",
+       "duration": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 444
+       },
+       "start_time": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 0
+       }
+      },
+      "effects": [
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Transform",
+          "Enabled": true,
+          "Name": "Transform",
+          "Parameters": [
+           {
+            "Default Parameter Value": 1,
+            "Key Frames": {
+             "265": {
+              "Value": 1,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "transformationZoomX",
+            "Parameter Value": 1,
+            "Variant Type": "Double",
+            "maxValue": 100,
+            "minValue": 0
+           },
+           {
+            "Default Parameter Value": 1,
+            "Key Frames": {
+             "265": {
+              "Value": 1,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "transformationZoomY",
+            "Parameter Value": 1,
+            "Variant Type": "Double",
+            "maxValue": 100,
+            "minValue": 0
+           },
+           {
+            "Default Parameter Value": 0,
+            "Key Frames": {
+             "265": {
+              "Value": 0,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "transformationPan",
+            "Parameter Value": 0,
+            "Variant Type": "Double",
+            "maxValue": 4,
+            "minValue": -4
+           },
+           {
+            "Default Parameter Value": 0,
+            "Key Frames": {
+             "265": {
+              "Value": -1.6506849527359009,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "transformationTilt",
+            "Parameter Value": -1.6506849527359009,
+            "Variant Type": "Double",
+            "maxValue": 4,
+            "minValue": -4
+           }
+          ],
+          "Type": 2
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Cropping",
+          "Enabled": true,
+          "Name": "Cropping",
+          "Parameters": [],
+          "Type": 3
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Dynamic Zoom",
+          "Enabled": false,
+          "Name": "Dynamic Zoom",
+          "Parameters": [
+           {
+            "Default Parameter Value": [
+             0,
+             0
+            ],
+            "Key Frames": {
+             "-85341": {
+              "Value": [
+               0,
+               0
+              ],
+              "Variant Type": "POINTF"
+             },
+             "-86341": {
+              "Value": [
+               0,
+               0
+              ],
+              "Variant Type": "POINTF"
+             }
+            },
+            "Parameter ID": "dynamicZoomCenter",
+            "Parameter Value": [
+             0,
+             0
+            ],
+            "Variant Type": "POINTF"
+           },
+           {
+            "Default Parameter Value": 1,
+            "Key Frames": {
+             "-85341": {
+              "Value": 1,
+              "Variant Type": "Double"
+             },
+             "-86341": {
+              "Value": 0.8,
+              "Variant Type": "Double"
+             }
+            },
+            "Parameter ID": "dynamicZoomScale",
+            "Parameter Value": 1,
+            "Variant Type": "Double",
+            "maxValue": 100,
+            "minValue": 0.01
+           }
+          ],
+          "Type": 59
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Composite",
+          "Enabled": true,
+          "Name": "Composite",
+          "Parameters": [],
+          "Type": 1
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Lens Correction",
+          "Enabled": true,
+          "Name": "Lens Correction",
+          "Parameters": [],
+          "Type": 43
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Retime and Scaling",
+          "Enabled": true,
+          "Name": "Retime and Scaling",
+          "Parameters": [],
+          "Type": 22
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Video Faders",
+          "Enabled": true,
+          "Name": "Video Faders",
+          "Parameters": [],
+          "Type": 36
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       }
+      ],
+      "markers": [],
+      "enabled": false,
+      "media_references": {
+       "DEFAULT_MEDIA": {
+        "OTIO_SCHEMA": "ExternalReference.1",
+        "metadata": {},
+        "name": "_bar.png",
+        "available_range": {
+         "OTIO_SCHEMA": "TimeRange.1",
+         "duration": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 1
+         },
+         "start_time": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 0
+         }
+        },
+        "available_image_bounds": null,
+        "target_url": "/Volumes/Media/_bar.png"
+       }
+      },
+      "active_media_reference_key": "DEFAULT_MEDIA"
+     },
+     {
+      "OTIO_SCHEMA": "Gap.1",
+      "metadata": {},
+      "name": "",
+      "source_range": {
+       "OTIO_SCHEMA": "TimeRange.1",
+       "duration": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 681
+       },
+       "start_time": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 0
+       }
+      },
+      "effects": [],
+      "markers": [],
+      "enabled": true
+     }
+    ],
+    "kind": "Video"
+   },
+   {
+    "OTIO_SCHEMA": "Track.1",
+    "metadata": {
+     "Resolve_OTIO": {
+      "Audio Type": "Stereo",
+      "Locked": false,
+      "SoloOn": false
+     }
+    },
+    "name": "Audio 2",
+    "source_range": null,
+    "effects": [],
+    "markers": [],
+    "enabled": true,
+    "children": [
+     {
+      "OTIO_SCHEMA": "Gap.1",
+      "metadata": {},
+      "name": "",
+      "source_range": {
+       "OTIO_SCHEMA": "TimeRange.1",
+       "duration": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 347
+       },
+       "start_time": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 0
+       }
+      },
+      "effects": [],
+      "markers": [],
+      "enabled": true
+     },
+     {
+      "OTIO_SCHEMA": "Clip.2",
+      "metadata": {
+       "Resolve_OTIO": {
+        "Channels": [
+         {
+          "Source Channel ID": 0,
+          "Source Track ID": 0
+         },
+         {
+          "Source Channel ID": 1,
+          "Source Track ID": 0
+         }
+        ]
+       }
+      },
+      "name": "06_Mayu_Sfx_ladderStruggleAhhagg.wav",
+      "source_range": {
+       "OTIO_SCHEMA": "TimeRange.1",
+       "duration": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 85
+       },
+       "start_time": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 40
+       }
+      },
+      "effects": [
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Volume and Fades",
+          "Enabled": true,
+          "Name": "Volume",
+          "Parameters": [
+           {
+            "Default Parameter Value": 0,
+            "Key Frames": {},
+            "Parameter ID": "volume",
+            "Parameter Value": -16.999998092651367,
+            "Variant Type": "Double",
+            "maxValue": 30,
+            "minValue": -100
+           }
+          ],
+          "Type": 62
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Pan",
+          "Enabled": true,
+          "Name": "Pan",
+          "Parameters": [],
+          "Type": 72
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Pitch",
+          "Enabled": true,
+          "Name": "Pitch",
+          "Parameters": [],
+          "Type": 67
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Equaliser",
+          "Enabled": false,
+          "Name": "Equalizer",
+          "Parameters": [],
+          "Type": 64
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": false,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 0,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 0,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": true,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 1,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 1,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": true,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 2,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 2,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": false,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 3,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 3,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       }
+      ],
+      "markers": [],
+      "enabled": true,
+      "media_references": {
+       "DEFAULT_MEDIA": {
+        "OTIO_SCHEMA": "ExternalReference.1",
+        "metadata": {},
+        "name": "06_Mayu_Sfx_ladderStruggleAhhagg.wav",
+        "available_range": {
+         "OTIO_SCHEMA": "TimeRange.1",
+         "duration": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 1139
+         },
+         "start_time": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 0
+         }
+        },
+        "available_image_bounds": null,
+        "target_url": "/Volumes/Media/06_Mayu_Sfx_ladderStruggleAhhagg.wav"
+       }
+      },
+      "active_media_reference_key": "DEFAULT_MEDIA"
+     },
+     {
+      "OTIO_SCHEMA": "Gap.1",
+      "metadata": {},
+      "name": "",
+      "source_range": {
+       "OTIO_SCHEMA": "TimeRange.1",
+       "duration": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 40
+       },
+       "start_time": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 0
+       }
+      },
+      "effects": [],
+      "markers": [],
+      "enabled": true
+     },
+     {
+      "OTIO_SCHEMA": "Clip.2",
+      "metadata": {
+       "Resolve_OTIO": {
+        "Channels": [
+         {
+          "Source Channel ID": 0,
+          "Source Track ID": 0
+         },
+         {
+          "Source Channel ID": 1,
+          "Source Track ID": 0
+         }
+        ]
+       }
+      },
+      "name": "06_Mayu_Sfx_ladderStruggleAhhagg.wav",
+      "source_range": {
+       "OTIO_SCHEMA": "TimeRange.1",
+       "duration": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 28
+       },
+       "start_time": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 354
+       }
+      },
+      "effects": [
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Volume and Fades",
+          "Enabled": true,
+          "Name": "Volume",
+          "Parameters": [
+           {
+            "Default Parameter Value": 0,
+            "Key Frames": {},
+            "Parameter ID": "volume",
+            "Parameter Value": -8.600000083446503,
+            "Variant Type": "Double",
+            "maxValue": 30,
+            "minValue": -100
+           }
+          ],
+          "Type": 62
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Pan",
+          "Enabled": true,
+          "Name": "Pan",
+          "Parameters": [],
+          "Type": 72
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Pitch",
+          "Enabled": true,
+          "Name": "Pitch",
+          "Parameters": [],
+          "Type": 67
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Equaliser",
+          "Enabled": false,
+          "Name": "Equalizer",
+          "Parameters": [],
+          "Type": 64
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": false,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 0,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 0,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": true,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 1,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 1,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": true,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 2,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 2,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": false,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 3,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 3,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       }
+      ],
+      "markers": [],
+      "enabled": true,
+      "media_references": {
+       "DEFAULT_MEDIA": {
+        "OTIO_SCHEMA": "ExternalReference.1",
+        "metadata": {},
+        "name": "06_Mayu_Sfx_ladderStruggleAhhagg.wav",
+        "available_range": {
+         "OTIO_SCHEMA": "TimeRange.1",
+         "duration": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 1139
+         },
+         "start_time": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 0
+         }
+        },
+        "available_image_bounds": null,
+        "target_url": "/Volumes/Media/06_Mayu_Sfx_ladderStruggleAhhagg.wav"
+       }
+      },
+      "active_media_reference_key": "DEFAULT_MEDIA"
+     }
+    ],
+    "kind": "Audio"
+   },
+   {
+    "OTIO_SCHEMA": "Track.1",
+    "metadata": {
+     "Resolve_OTIO": {
+      "Audio Type": "Stereo",
+      "Locked": false,
+      "SoloOn": false
+     }
+    },
+    "name": "Audio 3",
+    "source_range": null,
+    "effects": [],
+    "markers": [],
+    "enabled": true,
+    "children": [
+     {
+      "OTIO_SCHEMA": "Gap.1",
+      "metadata": {},
+      "name": "",
+      "source_range": {
+       "OTIO_SCHEMA": "TimeRange.1",
+       "duration": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 220
+       },
+       "start_time": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 0
+       }
+      },
+      "effects": [],
+      "markers": [],
+      "enabled": true
+     },
+     {
+      "OTIO_SCHEMA": "Clip.2",
+      "metadata": {
+       "Resolve_OTIO": {
+        "Channels": [
+         {
+          "Source Channel ID": 0,
+          "Source Track ID": 0
+         },
+         {
+          "Source Channel ID": 1,
+          "Source Track ID": 0
+         }
+        ]
+       }
+      },
+      "name": "MayuYize_-01.wav",
+      "source_range": {
+       "OTIO_SCHEMA": "TimeRange.1",
+       "duration": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 53
+       },
+       "start_time": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 0
+       }
+      },
+      "effects": [
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Volume and Fades",
+          "Enabled": true,
+          "Name": "Volume",
+          "Parameters": [
+           {
+            "Default Parameter Value": 0,
+            "Key Frames": {},
+            "Parameter ID": "volume",
+            "Parameter Value": 13.85869565217391,
+            "Variant Type": "Double",
+            "maxValue": 30,
+            "minValue": -100
+           }
+          ],
+          "Type": 62
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Pan",
+          "Enabled": true,
+          "Name": "Pan",
+          "Parameters": [],
+          "Type": 72
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Pitch",
+          "Enabled": true,
+          "Name": "Pitch",
+          "Parameters": [],
+          "Type": 67
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Equaliser",
+          "Enabled": false,
+          "Name": "Equalizer",
+          "Parameters": [],
+          "Type": 64
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": false,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 0,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 0,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": true,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 1,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 1,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": true,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 2,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 2,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": false,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 3,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 3,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       }
+      ],
+      "markers": [],
+      "enabled": false,
+      "media_references": {
+       "DEFAULT_MEDIA": {
+        "OTIO_SCHEMA": "ExternalReference.1",
+        "metadata": {},
+        "name": "MayuYize_-01.wav",
+        "available_range": {
+         "OTIO_SCHEMA": "TimeRange.1",
+         "duration": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 168
+         },
+         "start_time": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 0
+         }
+        },
+        "available_image_bounds": null,
+        "target_url": "/Volumes/Media/MayuYize_-01.wav"
+       }
+      },
+      "active_media_reference_key": "DEFAULT_MEDIA"
+     },
+     {
+      "OTIO_SCHEMA": "Gap.1",
+      "metadata": {},
+      "name": "",
+      "source_range": {
+       "OTIO_SCHEMA": "TimeRange.1",
+       "duration": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 717
+       },
+       "start_time": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 0
+       }
+      },
+      "effects": [],
+      "markers": [],
+      "enabled": true
+     },
+     {
+      "OTIO_SCHEMA": "Clip.2",
+      "metadata": {
+       "Resolve_OTIO": {
+        "Channels": [
+         {
+          "Source Channel ID": 0,
+          "Source Track ID": 0
+         },
+         {
+          "Source Channel ID": 1,
+          "Source Track ID": 0
+         }
+        ]
+       }
+      },
+      "name": "MayuYize_-03.wav",
+      "source_range": {
+       "OTIO_SCHEMA": "TimeRange.1",
+       "duration": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 37
+       },
+       "start_time": {
+        "OTIO_SCHEMA": "RationalTime.1",
+        "rate": 24,
+        "value": 0
+       }
+      },
+      "effects": [
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Volume and Fades",
+          "Enabled": true,
+          "Name": "Volume",
+          "Parameters": [
+           {
+            "Default Parameter Value": 0,
+            "Key Frames": {},
+            "Parameter ID": "volume",
+            "Parameter Value": 11.413043478260864,
+            "Variant Type": "Double",
+            "maxValue": 30,
+            "minValue": -100
+           }
+          ],
+          "Type": 62
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Pan",
+          "Enabled": true,
+          "Name": "Pan",
+          "Parameters": [],
+          "Type": 72
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Pitch",
+          "Enabled": true,
+          "Name": "Pitch",
+          "Parameters": [],
+          "Type": 67
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Clip Equaliser",
+          "Enabled": false,
+          "Name": "Equalizer",
+          "Parameters": [],
+          "Type": 64
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": false,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 0,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 0,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": true,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 1,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 1,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": true,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 2,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 2,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       },
+       {
+        "OTIO_SCHEMA": "Effect.1",
+        "metadata": {
+         "Resolve_OTIO": {
+          "Effect Name": "Fairlight Equaliser Band",
+          "Enabled": false,
+          "Name": "Equalizer Band",
+          "Parameters": [
+           {
+            "Default Parameter Value": 3,
+            "Parameter ID": "eq band index",
+            "Parameter Value": 3,
+            "Variant Type": "Int",
+            "maxValue": 3,
+            "minValue": -1
+           }
+          ],
+          "Type": 63
+         }
+        },
+        "name": "",
+        "effect_name": "Resolve Effect"
+       }
+      ],
+      "markers": [],
+      "enabled": true,
+      "media_references": {
+       "DEFAULT_MEDIA": {
+        "OTIO_SCHEMA": "ExternalReference.1",
+        "metadata": {},
+        "name": "MayuYize_-03.wav",
+        "available_range": {
+         "OTIO_SCHEMA": "TimeRange.1",
+         "duration": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 107
+         },
+         "start_time": {
+          "OTIO_SCHEMA": "RationalTime.1",
+          "rate": 24,
+          "value": 0
+         }
+        },
+        "available_image_bounds": null,
+        "target_url": "/Volumes/Media/MayuYize_-03.wav"
+       }
+      },
+      "active_media_reference_key": "DEFAULT_MEDIA"
+     }
+    ],
+    "kind": "Audio"
+   }
+  ]
+ }
+}

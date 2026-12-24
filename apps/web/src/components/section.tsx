@@ -150,7 +150,7 @@ export function SectionHeader({
 
 	return (
 		<div
-			className={cn("flex h-11 w-full items-center gap-2 px-3.5", className)}
+			className={cn("flex h-10 w-full items-center gap-2 px-3.5", className)}
 		>
 			{innerContent}
 			{trailingArea}
@@ -173,8 +173,8 @@ export function SectionTitle({
 	const isOpen = ctx?.isOpen ?? true;
 
 	const titleClass = cn(
-		"text-sm font-medium",
-		isCollapsible && isOpen ? "text-foreground" : "text-muted-foreground",
+		"text-[0.8rem] font-semibold",
+		isCollapsible && !isOpen ? "text-muted-foreground" : "text-foreground",
 		className,
 	);
 
@@ -210,17 +210,43 @@ export function SectionField({
 	beforeLabel,
 	children,
 	className,
+	inline = false,
+	onLabelPointerDown,
+	onLabelDoubleClick,
 }: {
 	label: string;
 	beforeLabel?: React.ReactNode;
 	children: React.ReactNode;
 	className?: string;
+	/** Label on the left, control on the right. */
+	inline?: boolean;
+	/** Makes the label a handle that drags the value. */
+	onLabelPointerDown?: (event: React.PointerEvent) => void;
+	onLabelDoubleClick?: () => void;
 }) {
+	if (inline) {
+		return (
+			<div className={cn("group/field flex min-h-8 items-center gap-2", className)}>
+				<div
+					className={cn(
+						"flex w-[6.4rem] shrink-0 items-center gap-1",
+						onLabelPointerDown && "cursor-ew-resize touch-none select-none",
+					)}
+					onPointerDown={onLabelPointerDown}
+					onDoubleClick={onLabelDoubleClick}
+				>
+					{beforeLabel}
+					<Label className="truncate text-xs font-normal" title={label}>{label}</Label>
+				</div>
+				<div className="flex min-w-0 flex-1 items-center justify-end gap-2">{children}</div>
+			</div>
+		);
+	}
 	return (
 		<div className={cn("flex flex-col gap-2", className)}>
 			<div className="flex h-4 items-center gap-1.5">
 				{beforeLabel}
-				<Label>{label}</Label>
+				<Label className="text-xs font-normal">{label}</Label>
 			</div>
 			{children}
 		</div>

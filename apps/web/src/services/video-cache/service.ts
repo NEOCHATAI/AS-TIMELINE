@@ -1,336 +1,192 @@
-import {
-	Input,
-	ALL_FORMATS,
-	BlobSource,
-	CanvasSink,
-	type WrappedCanvas,
-} from "mediabunny";
+import { ALL_FORMATS, BlobSource, Input, type InputVideoTrack } from "mediabunny";
+import { BackwardReader, ForwardReader, type FrameReader, type FrameReading } from "./frame-reader";
 
-interface VideoSinkData {
-	input: Input;
-	sink: CanvasSink;
-	iterator: AsyncGenerator<WrappedCanvas, void, unknown> | null;
-	currentFrame: WrappedCanvas | null;
-	nextFrame: WrappedCanvas | null;
-	lastTime: number;
-	prefetching: boolean;
-	prefetchPromise: Promise<void> | null;
+/** Backwards preview keeps many frames at once, so it uses smaller ones. */
+const PREVIEW_MAX_SIDE = 1280;
+const MAX_READERS_PER_FILE = 6;
+const IDLE_MS = 6000;
+
+interface Slot {
+	reader: FrameReader;
+	kind: string;
+	/** The clip it reads for. */
+	owner: string;
+	/** Picture of the timeline it was last used in. */
+	pass: number;
+	time: number;
+	usedAt: number;
+	isReleased: boolean;
 }
 
+interface OpenVideo {
+	mediaId: string;
+	input: Input;
+	track: InputVideoTrack;
+	frameRate: number;
+	slots: Slot[];
+}
+
+export interface FrameQuery {
+	mediaId: string;
+	file: File;
+	/** Seconds into the file. */
+	time: number;
+	/** Whose frame this is. Clips cut from one file each keep their own place in it. */
+	owner?: string;
+	/** Same number for everything drawn in one picture. */
+	pass?: number;
+	isBackwards?: boolean;
+	isPreview?: boolean;
+	wantsNext?: boolean;
+}
+
+/** Decoded frames for preview and export. */
 export class VideoCache {
-	private sinks = new Map<string, VideoSinkData>();
-	private initPromises = new Map<string, Promise<void>>();
-	private frameChain = new Map<string, Promise<unknown>>();
-	private seekGenerations = new Map<string, number>();
+	private readonly videos = new Map<string, Promise<OpenVideo>>();
+	private readonly fileIds = new WeakMap<File, number>();
+	private nextFileId = 0;
+	private lastPass = 0;
+	private sweptAt = 0;
+	/** Set while the preview plays backwards. Its clips then go through their files the other way round. */
+	isRewinding = false;
 
-	async getFrameAt({
+	/** A number for `pass` that hasn't been used yet. */
+	startPass(): number {
+		return ++this.lastPass;
+	}
+
+	async getFrameAt(query: FrameQuery): Promise<FrameReading["frame"] | null> {
+		return (await this.getFrames(query))?.frame ?? null;
+	}
+
+	/** The frame on screen at a time and, when asked for, the one after it. */
+	async getFrames({
 		mediaId,
 		file,
 		time,
-	}: {
-		mediaId: string;
-		file: File;
-		time: number;
-	}): Promise<WrappedCanvas | null> {
-		await this.ensureSink({ mediaId, file });
-
-		const sinkData = this.sinks.get(mediaId);
-		if (!sinkData) return null;
-
-		const generation = (this.seekGenerations.get(mediaId) ?? 0) + 1;
-		this.seekGenerations.set(mediaId, generation);
-
-		const previous = this.frameChain.get(mediaId) ?? Promise.resolve();
-		const current = previous.then(() => {
-			if (this.seekGenerations.get(mediaId) !== generation) {
-				return sinkData.currentFrame ?? null;
-			}
-			return this.resolveFrame({ sinkData, time });
-		});
-		this.frameChain.set(
-			mediaId,
-			current.catch(() => {}),
-		);
-		return current;
+		owner = "",
+		pass = this.startPass(),
+		isBackwards = false,
+		isPreview = false,
+		wantsNext = false,
+	}: FrameQuery): Promise<FrameReading | null> {
+		const video = await this.open({ mediaId, file });
+		const goesBack = isPreview && this.isRewinding ? !isBackwards : isBackwards;
+		const kind = goesBack ? (isPreview ? "backwards-small" : "backwards") : "forwards";
+		const slot = this.claim({ video, kind, owner, pass, time });
+		this.releaseIdle();
+		return slot.reader.read({ time, wantsNext });
 	}
 
-	private async resolveFrame({
-		sinkData,
-		time,
-	}: {
-		sinkData: VideoSinkData;
-		time: number;
-	}): Promise<WrappedCanvas | null> {
-		if (sinkData.nextFrame && sinkData.nextFrame.timestamp <= time) {
-			sinkData.currentFrame = sinkData.nextFrame;
-			sinkData.nextFrame = null;
-			this.startPrefetch({ sinkData });
-		}
-
-		if (
-			sinkData.currentFrame &&
-			this.isFrameValid({ frame: sinkData.currentFrame, time })
-		) {
-			if (!sinkData.nextFrame && !sinkData.prefetching) {
-				this.startPrefetch({ sinkData });
-			}
-			return sinkData.currentFrame;
-		}
-
-		if (
-			sinkData.iterator &&
-			sinkData.currentFrame &&
-			time >= sinkData.lastTime &&
-			time < sinkData.lastTime + 2.0
-		) {
-			const frame = await this.iterateToTime({ sinkData, targetTime: time });
-			if (frame) {
-				if (!sinkData.nextFrame && !sinkData.prefetching) {
-					this.startPrefetch({ sinkData });
-				}
-				return frame;
-			}
-		}
-
-		const frame = await this.seekToTime({ sinkData, time });
-		if (frame && !sinkData.nextFrame && !sinkData.prefetching) {
-			this.startPrefetch({ sinkData });
-		}
-		return frame;
-	}
-
-	private isFrameValid({
-		frame,
-		time,
-	}: {
-		frame: WrappedCanvas;
-		time: number;
-	}): boolean {
-		return time >= frame.timestamp && time < frame.timestamp + frame.duration;
-	}
-	private async iterateToTime({
-		sinkData,
-		targetTime,
-	}: {
-		sinkData: VideoSinkData;
-		targetTime: number;
-	}): Promise<WrappedCanvas | null> {
-		if (!sinkData.iterator) return null;
-
-		try {
-			while (true) {
-				// Wait for any pending prefetch to finish before touching iterator
-				if (sinkData.prefetching && sinkData.prefetchPromise) {
-					await sinkData.prefetchPromise;
-				}
-
-				// Check if the nextFrame (which might have just arrived) is what we need
-				if (
-					sinkData.nextFrame &&
-					sinkData.nextFrame.timestamp <= targetTime + 0.05 // Tolerance
-				) {
-					sinkData.currentFrame = sinkData.nextFrame;
-					sinkData.nextFrame = null;
-				} else {
-					const { value: frame, done } = await sinkData.iterator.next();
-
-					if (done || !frame) break;
-
-					sinkData.currentFrame = frame;
-				}
-
-				const frame = sinkData.currentFrame;
-				if (!frame) break;
-
-				sinkData.lastTime = frame.timestamp;
-
-				if (this.isFrameValid({ frame, time: targetTime })) {
-					return frame;
-				}
-
-				if (frame.timestamp > targetTime + 1.0) break;
-			}
-		} catch (error) {
-			console.warn("Iterator failed, will restart:", error);
-			sinkData.iterator = null;
-		}
-
-		return null;
-	}
-	private async seekToTime({
-		sinkData,
-		time,
-	}: {
-		sinkData: VideoSinkData;
-		time: number;
-	}): Promise<WrappedCanvas | null> {
-		try {
-			if (sinkData.prefetching && sinkData.prefetchPromise) {
-				await sinkData.prefetchPromise;
-			}
-
-			if (sinkData.iterator) {
-				await sinkData.iterator.return();
-				sinkData.iterator = null;
-			}
-
-			sinkData.nextFrame = null;
-			sinkData.iterator = sinkData.sink.canvases(time);
-			sinkData.lastTime = time;
-
-			// Fetch current frame
-			const { value: frame } = await sinkData.iterator.next();
-
-			if (frame) {
-				sinkData.currentFrame = frame;
-				this.startPrefetch({ sinkData });
-				return frame;
-			}
-		} catch (error) {
-			console.warn("Failed to seek video:", error);
-		}
-
-		return null;
-	}
-
-	private startPrefetch({ sinkData }: { sinkData: VideoSinkData }): void {
-		if (sinkData.prefetching || !sinkData.iterator || sinkData.nextFrame) {
-			return;
-		}
-
-		sinkData.prefetching = true;
-		sinkData.prefetchPromise = this.prefetchNextFrame({ sinkData });
-	}
-
-	private async prefetchNextFrame({
-		sinkData,
-	}: {
-		sinkData: VideoSinkData;
-	}): Promise<void> {
-		if (!sinkData.iterator) {
-			sinkData.prefetching = false;
-			sinkData.prefetchPromise = null;
-			return;
-		}
-
-		try {
-			const { value: frame, done } = await sinkData.iterator.next();
-
-			if (done || !frame) {
-				sinkData.prefetching = false;
-				sinkData.prefetchPromise = null;
-				return;
-			}
-
-			sinkData.nextFrame = frame;
-			sinkData.prefetching = false;
-			sinkData.prefetchPromise = null;
-		} catch (error) {
-			console.warn("Prefetch failed:", error);
-			sinkData.prefetching = false;
-			sinkData.prefetchPromise = null;
-			sinkData.iterator = null;
-		}
-	}
-	private async ensureSink({
-		mediaId,
-		file,
-	}: {
-		mediaId: string;
-		file: File;
-	}): Promise<void> {
-		if (this.sinks.has(mediaId)) return;
-
-		if (this.initPromises.has(mediaId)) {
-			await this.initPromises.get(mediaId);
-			return;
-		}
-
-		const initPromise = this.initializeSink({ mediaId, file });
-		this.initPromises.set(mediaId, initPromise);
-
-		try {
-			await initPromise;
-		} finally {
-			this.initPromises.delete(mediaId);
-		}
-	}
-	private async initializeSink({
-		mediaId,
-		file,
-	}: {
-		mediaId: string;
-		file: File;
-	}): Promise<void> {
-		const input = new Input({
-			source: new BlobSource(file),
-			formats: ALL_FORMATS,
-		});
-
-		try {
-			const videoTrack = await input.getPrimaryVideoTrack();
-			if (!videoTrack) {
-				throw new Error("No video track found");
-			}
-
-			const canDecode = await videoTrack.canDecode();
-			if (!canDecode) {
-				throw new Error("Video codec not supported for decoding");
-			}
-
-			const sink = new CanvasSink(videoTrack, {
-				poolSize: 3,
-				fit: "contain",
-			});
-
-			this.sinks.set(mediaId, {
-				input,
-				sink,
-				iterator: null,
-				currentFrame: null,
-				nextFrame: null,
-				lastTime: -1,
-				prefetching: false,
-				prefetchPromise: null,
-			});
-		} catch (error) {
-			input.dispose();
-			console.error(`Failed to initialize video sink for ${mediaId}:`, error);
-			throw error;
-		}
-	}
-
+	/** Closes a file, and the cut-outs and light copy that belong to it ("id.name"). */
 	clearVideo({ mediaId }: { mediaId: string }): void {
-		const sinkData = this.sinks.get(mediaId);
-		if (sinkData) {
-			if (sinkData.iterator) {
-				void sinkData.iterator.return();
-			}
-
-			sinkData.input.dispose();
-			this.sinks.delete(mediaId);
+		for (const [key, opening] of this.videos) {
+			if (!key.startsWith(`${mediaId}:`) && !key.startsWith(`${mediaId}.`)) continue;
+			this.videos.delete(key);
+			void opening.then(close, () => {});
 		}
-
-		this.initPromises.delete(mediaId);
-		this.frameChain.delete(mediaId);
-		this.seekGenerations.delete(mediaId);
 	}
 
 	clearAll(): void {
-		for (const [mediaId] of this.sinks) {
-			this.clearVideo({ mediaId });
+		for (const opening of this.videos.values()) void opening.then(close, () => {});
+		this.videos.clear();
+	}
+
+	private claim({
+		video,
+		kind,
+		owner,
+		pass,
+		time,
+	}: {
+		video: OpenVideo;
+		kind: string;
+		owner: string;
+		pass: number;
+		time: number;
+	}): Slot {
+		const slots = video.slots.filter((slot) => slot.kind === kind);
+		const free = slots.filter((slot) => slot.pass !== pass);
+		const oldest = (from: Slot[]) => from.toSorted((a, b) => a.usedAt - b.usedAt)[0];
+		const slot =
+			slots.find((one) => one.pass === pass && one.time === time) ??
+			free.find((one) => one.owner === owner) ??
+			// The next clip carries on where this one stopped.
+			free.find((one) => one.reader.follows(time)) ??
+			oldest(free.filter((one) => pass - one.pass > 1)) ??
+			(slots.length < MAX_READERS_PER_FILE ? this.addSlot({ video, kind }) : (oldest(free) ?? oldest(slots)));
+		return Object.assign(slot, { owner, pass, time, usedAt: performance.now(), isReleased: false });
+	}
+
+	private addSlot({ video, kind }: { video: OpenVideo; kind: string }): Slot {
+		const { track, frameRate } = video;
+		const { displayWidth: width, displayHeight: height } = track;
+		const scale = kind === "backwards-small" ? Math.min(1, PREVIEW_MAX_SIDE / Math.max(width, height)) : 1;
+		const reader =
+			kind === "forwards"
+				? new ForwardReader(track)
+				: new BackwardReader(track, {
+						frameRate,
+						size: { width: Math.round(width * scale), height: Math.round(height * scale) },
+					});
+		const slot: Slot = { reader, kind, owner: "", pass: 0, time: Number.NaN, usedAt: 0, isReleased: false };
+		video.slots.push(slot);
+		return slot;
+	}
+
+	/** Decoders are scarce, so ones that haven't been needed for a while are closed. */
+	private releaseIdle(): void {
+		const now = performance.now();
+		if (now - this.sweptAt < 2000) return;
+		this.sweptAt = now;
+		for (const opening of this.videos.values()) {
+			void opening.then(
+				({ slots }) => {
+					for (const slot of slots) {
+						if (slot.isReleased || now - slot.usedAt < IDLE_MS) continue;
+						slot.isReleased = true;
+						slot.reader.release();
+					}
+				},
+				() => {},
+			);
 		}
 	}
 
-	getStats() {
-		return {
-			totalSinks: this.sinks.size,
-			activeSinks: Array.from(this.sinks.values()).filter((s) => s.iterator)
-				.length,
-			cachedFrames: Array.from(this.sinks.values()).filter(
-				(s) => s.currentFrame,
-			).length,
-		};
+	private open({ mediaId, file }: { mediaId: string; file: File }): Promise<OpenVideo> {
+		let fileId = this.fileIds.get(file);
+		if (fileId === undefined) {
+			fileId = this.nextFileId++;
+			this.fileIds.set(file, fileId);
+		}
+		const key = `${mediaId}:${fileId}`;
+		const known = this.videos.get(key);
+		if (known) return known;
+		const opening = openVideo({ mediaId, file });
+		this.videos.set(key, opening);
+		opening.catch(() => this.videos.delete(key));
+		return opening;
+	}
+}
+
+function close({ slots, input }: OpenVideo): void {
+	for (const { reader } of slots) reader.release();
+	input.dispose();
+}
+
+async function openVideo({ mediaId, file }: { mediaId: string; file: File }): Promise<OpenVideo> {
+	const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+	try {
+		const track = await input.getPrimaryVideoTrack();
+		if (!track) throw new Error("No video track found");
+		if (!(await track.canDecode())) throw new Error("Video codec not supported for decoding");
+		const { averagePacketRate } = await track.computePacketStats(120);
+		const frameRate = Math.min(240, Math.max(1, averagePacketRate || 30));
+		return { mediaId, input, track, frameRate, slots: [] };
+	} catch (error) {
+		input.dispose();
+		console.error(`Failed to open video ${mediaId}:`, error);
+		throw error;
 	}
 }
 

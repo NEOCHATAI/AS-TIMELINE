@@ -7,6 +7,10 @@ import {
 	type MoveGroup,
 } from "@/timeline/group-move";
 import { BASE_TIMELINE_PIXELS_PER_SECOND } from "@/timeline/scale";
+import type { GroupResizeResult, GroupResizeUpdate } from "@/timeline/group-resize";
+import { mapTracks } from "@/editing/clips";
+import { companionsOf, withLinked } from "@/editing/links";
+import { dragTrim, type TrimTool, trimToolFor } from "@/editing/trim-drag";
 import {
 	maxMediaTime,
 	type MediaTime,
@@ -19,6 +23,7 @@ import {
 import { TIMELINE_DRAG_THRESHOLD_PX } from "@/timeline/components/interaction";
 import type { FrameRate } from "opencut-wasm";
 import { computeDropTarget } from "@/timeline/components/drop-target";
+import { getTrackTypeForElementType } from "@/timeline/placement/compatibility";
 import { getMouseTimeFromClientX } from "@/timeline/drag-utils";
 import { generateUUID } from "@/utils/id";
 import type { SnapPoint } from "@/timeline/snapping";
@@ -54,17 +59,27 @@ export interface SceneReader {
 export interface ElementSelectionApi {
 	getSelected: () => readonly ElementRef[];
 	isSelected: (ref: ElementRef) => boolean;
-	select: (ref: ElementRef) => void;
+	/** Selects exactly these. */
+	select: (refs: readonly ElementRef[]) => void;
+	/** Selects a clip, or adds it or takes it away, with the ones linked with it. */
 	handleClick: (args: ElementRef & { isMultiKey: boolean }) => void;
 	clearKeyframeSelection: () => void;
 }
 
 export interface PlaybackReader {
 	getCurrentTime: () => MediaTime;
+	seek: (time: MediaTime) => void;
 }
 
 export interface TimelineOps {
 	moveElements: (args: Pick<GroupMoveResult, "moves" | "createTracks">) => void;
+}
+
+/** Slipping and sliding, shown while dragging and saved at the end. */
+export interface TrimOps {
+	preview: (updates: GroupResizeUpdate[]) => void;
+	discard: () => void;
+	commit: (updates: GroupResizeUpdate[]) => void;
 }
 
 export interface SnapConfig {
@@ -79,6 +94,7 @@ export interface ElementInteractionDeps {
 	selection: ElementSelectionApi;
 	playback: PlaybackReader;
 	timeline: TimelineOps;
+	trim: TrimOps;
 	snap: SnapConfig;
 }
 
@@ -96,7 +112,10 @@ interface MousedownSnapshot {
 	readonly trackId: string;
 	readonly startElementTime: MediaTime;
 	readonly clickOffsetTime: MediaTime;
-	readonly selectedElements: readonly ElementRef[];
+	/** What the drag takes along, the clip itself included. */
+	readonly clips: readonly ElementRef[];
+	/** Set when dragging changes what the clip shows or its neighbours, not just its place. */
+	readonly trimTool: TrimTool | null;
 }
 
 interface DragProgress {
@@ -108,6 +127,10 @@ interface DragProgress {
 	// indicator, drop-line, commit path) see the same entity every frame
 	// instead of a churning UUID.
 	reservedNewTrackIds: readonly string[];
+	/** Clips on another kind of track than the one under the mouse, which only move in time. */
+	onOwnTrackIds: ReadonlySet<string>;
+	/** The tracks without what moves along, so clips in a row don't block each other. */
+	dropTracks: { tracks: SceneTracks; open: SceneTracks } | null;
 	currentTime: MediaTime;
 	currentMouseX: number;
 	currentMouseY: number;
@@ -118,7 +141,8 @@ interface DragProgress {
 type Session =
 	| { kind: "idle" }
 	| { kind: "pending"; mousedown: MousedownSnapshot }
-	| { kind: "dragging"; mousedown: MousedownSnapshot; drag: DragProgress };
+	| { kind: "dragging"; mousedown: MousedownSnapshot; drag: DragProgress }
+	| { kind: "trimming"; mousedown: MousedownSnapshot; tool: TrimTool; plan: GroupResizeResult | null };
 
 const IDLE_VIEW: ElementDragView = { kind: "idle" };
 
@@ -267,8 +291,8 @@ function resolveGroupMoveForDrop({
 			target: {
 				kind: "newTracks",
 				anchorInsertIndex: dropTarget.trackIndex,
-				newTrackIds: [...reservedNewTrackIds],
 			},
+			newTrackIds: reservedNewTrackIds,
 		});
 
 	if (dropTarget.isNewTrack) return newTracksFallback();
@@ -282,9 +306,21 @@ function resolveGroupMoveForDrop({
 			tracks,
 			anchorStartTime,
 			target: { kind: "existingTrack", anchorTargetTrackId: targetTrack.id },
+			newTrackIds: reservedNewTrackIds,
 		}) ?? newTracksFallback()
 	);
 }
+
+function withoutCompanions({ tracks, group }: { tracks: SceneTracks; group: MoveGroup }): SceneTracks {
+	const others = new Set(group.members.flatMap(({ elementId }) => (elementId === group.anchor.elementId ? [] : [elementId])));
+	return mapTracks({
+		tracks,
+		change: ({ elements }) => (elements.some(({ id }) => others.has(id)) ? elements.filter(({ id }) => !others.has(id)) : elements),
+	});
+}
+
+const isSameSelection = (a: readonly ElementRef[], b: readonly ElementRef[]): boolean =>
+	a.length === b.length && a.every(({ elementId }) => b.some((ref) => ref.elementId === elementId));
 
 // --- Controller ---
 
@@ -319,6 +355,7 @@ export class ElementInteractionController {
 			anchorElementId: mousedown.elementId,
 			trackId: mousedown.trackId,
 			memberTimeOffsets,
+			onOwnTrackIds: drag.onOwnTrackIds,
 			startMouseX: mousedown.origin.x,
 			startMouseY: mousedown.origin.y,
 			startElementTime: mousedown.startElementTime,
@@ -334,6 +371,10 @@ export class ElementInteractionController {
 		return this.session.kind !== "idle";
 	}
 
+	get isTrimming(): boolean {
+		return this.session.kind === "trimming";
+	}
+
 	subscribe(fn: () => void): () => void {
 		this.subscribers.add(fn);
 		return () => this.subscribers.delete(fn);
@@ -341,6 +382,7 @@ export class ElementInteractionController {
 
 	cancel = (): void => {
 		this.lastGestureWasDrag = false;
+		if (this.session.kind === "trimming") this.deps.trim.discard();
 		this.finishSession();
 	};
 
@@ -372,13 +414,12 @@ export class ElementInteractionController {
 
 		const ref = { trackId: track.id, elementId: element.id };
 
-		if (event.metaKey || event.ctrlKey || event.shiftKey) {
+		// Alt turns the drag into another tool, so Ctrl and Shift don't pick clips then.
+		if (!event.altKey && (event.metaKey || event.ctrlKey || event.shiftKey)) {
 			this.deps.selection.handleClick({ ...ref, isMultiKey: true });
 		}
 
-		const selectedElements = this.deps.selection.isSelected(ref)
-			? this.deps.selection.getSelected()
-			: [ref];
+		const trimTool = trimToolFor({ element, event });
 
 		this.session = {
 			kind: "pending",
@@ -392,12 +433,21 @@ export class ElementInteractionController {
 					elementRect: event.currentTarget.getBoundingClientRect(),
 					zoomLevel: this.deps.viewport.getZoomLevel(),
 				}),
-				selectedElements,
+				clips: this.clipsToDrag({ ref, isTrim: trimTool !== null, isAlone: event.altKey }),
+				trimTool,
 			},
 		};
 		this.activate();
 		this.notify();
 	};
+
+	private clipsToDrag({ ref, isTrim, isAlone }: { ref: ElementRef; isTrim: boolean; isAlone: boolean }): readonly ElementRef[] {
+		const { selection, scene } = this.deps;
+		const tracks = scene.getTracks();
+		if (isTrim) return companionsOf({ tracks, clip: ref, selected: selection.getSelected() });
+		if (selection.isSelected(ref)) return selection.getSelected();
+		return isAlone ? [ref] : withLinked({ tracks, refs: [ref] });
+	}
 
 	onElementClick = ({
 		event,
@@ -415,19 +465,34 @@ export class ElementInteractionController {
 			return;
 		}
 
-		if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+		if (!event.altKey && (event.metaKey || event.ctrlKey || event.shiftKey)) return;
+
+		// A click made with the keyboard has no position (detail is 0).
+		if (event.detail > 0) this.placePlayhead(event.clientX);
 
 		const ref = { trackId: track.id, elementId: element.id };
-		if (
-			!this.deps.selection.isSelected(ref) ||
-			this.deps.selection.getSelected().length > 1
-		) {
-			this.deps.selection.select(ref);
-			return;
-		}
-
-		this.deps.selection.clearKeyframeSelection();
+		const { selection, scene } = this.deps;
+		// With Alt it is about this clip only, also when it is linked with others.
+		const clips = event.altKey ? [ref] : withLinked({ tracks: scene.getTracks(), refs: [ref] });
+		if (isSameSelection(selection.getSelected(), clips)) selection.clearKeyframeSelection();
+		else selection.select(clips);
 	};
+
+	/** Clicking a clip also puts the playhead where it was clicked. */
+	private placePlayhead(clientX: number): void {
+		const { viewport, scene, playback } = this.deps;
+		const scrollContainer = viewport.getTracksScrollEl();
+		const fps = scene.getActiveFps();
+		if (!scrollContainer || !fps) return;
+
+		const time = getMouseTimeFromClientX({
+			clientX,
+			containerRect: scrollContainer.getBoundingClientRect(),
+			zoomLevel: viewport.getZoomLevel(),
+			scrollLeft: scrollContainer.scrollLeft,
+		});
+		playback.seek(roundFrameTime({ time, fps }));
+	}
 
 	private activate(): void {
 		document.addEventListener("mousemove", this.handleMouseMove);
@@ -499,7 +564,7 @@ export class ElementInteractionController {
 			clientY,
 			elementId: mousedown.elementId,
 			trackId: mousedown.trackId,
-			tracks,
+			tracks: this.tracksToDropOn({ drag, tracks }),
 			viewport,
 			zoomLevel,
 			snappedTime,
@@ -526,9 +591,31 @@ export class ElementInteractionController {
 				: null;
 	}
 
+	private tracksToDropOn({ drag, tracks }: { drag: DragProgress; tracks: SceneTracks }): SceneTracks {
+		if (drag.moveGroup.members.length < 2) return tracks;
+		if (drag.dropTracks?.tracks !== tracks) {
+			drag.dropTracks = { tracks, open: withoutCompanions({ tracks, group: drag.moveGroup }) };
+		}
+		return drag.dropTracks.open;
+	}
+
 	private handleMouseMove = ({ clientX, clientY }: MouseEvent): void => {
 		const scrollContainer = this.deps.viewport.getTracksScrollEl();
 		if (!scrollContainer) return;
+
+		if (this.session.kind === "trimming") {
+			this.updateTrim(this.session, clientX);
+			return;
+		}
+
+		if (this.session.kind === "pending" && this.session.mousedown.trimTool) {
+			const { mousedown } = this.session;
+			const { x, y } = mousedown.origin;
+			if (movedPastDragThreshold({ current: { x: clientX, y: clientY }, origin: { x, y } })) {
+				this.beginTrim({ mousedown, tool: this.session.mousedown.trimTool, clientX });
+			}
+			return;
+		}
 
 		if (this.session.kind === "pending") {
 			this.beginDragFromPending({
@@ -550,6 +637,43 @@ export class ElementInteractionController {
 			});
 		}
 	};
+
+	private beginTrim({
+		mousedown,
+		tool,
+		clientX,
+	}: {
+		mousedown: MousedownSnapshot;
+		tool: TrimTool;
+		clientX: number;
+	}): void {
+		const { selection } = this.deps;
+		if (!isSameSelection(selection.getSelected(), mousedown.clips)) selection.select(mousedown.clips);
+		this.lastGestureWasDrag = true;
+		this.session = { kind: "trimming", mousedown, tool, plan: null };
+		this.updateTrim(this.session, clientX);
+		this.notify();
+	}
+
+	private updateTrim(session: Extract<Session, { kind: "trimming" }>, clientX: number): void {
+		const { scene, viewport, playback, snap, input, trim } = this.deps;
+		const fps = scene.getActiveFps();
+		if (!fps) return;
+		const { mousedown, tool } = session;
+		const zoomLevel = viewport.getZoomLevel();
+		const seconds = (clientX - mousedown.origin.x) / (BASE_TIMELINE_PIXELS_PER_SECOND * zoomLevel);
+		const { plan, snapPoint } = dragTrim({
+			tool,
+			clips: mousedown.clips,
+			tracks: scene.getTracks(),
+			draggedTime: mediaTime({ ticks: Math.round(seconds * TICKS_PER_SECOND) }),
+			fps,
+			snapping: snap.isEnabled() && !input.isShiftHeld() ? { playheadTime: playback.getCurrentTime(), zoomLevel } : null,
+		});
+		session.plan = plan;
+		trim.preview(plan.updates);
+		snap.onChange?.(snapPoint);
+	}
 
 	private beginDragFromPending({
 		mousedown,
@@ -579,7 +703,7 @@ export class ElementInteractionController {
 				trackId: mousedown.trackId,
 				elementId: mousedown.elementId,
 			},
-			selectedElements: [...mousedown.selectedElements],
+			selectedElements: [...mousedown.clips],
 			tracks: this.deps.scene.getTracks(),
 		});
 		if (!moveGroup) return;
@@ -605,12 +729,17 @@ export class ElementInteractionController {
 			elementId: mousedown.elementId,
 		};
 		if (!this.deps.selection.isSelected(anchorRef)) {
-			this.deps.selection.select(anchorRef);
+			this.deps.selection.select(mousedown.clips);
 		}
 
+		const rowOf = ({ elementType }: { elementType: TimelineElement["type"] }) => getTrackTypeForElementType({ elementType });
 		const drag: DragProgress = {
 			moveGroup,
 			reservedNewTrackIds: moveGroup.members.map(() => generateUUID()),
+			onOwnTrackIds: new Set(
+				moveGroup.members.flatMap((member) => (rowOf(member) === rowOf(moveGroup.anchor) ? [] : [member.elementId])),
+			),
+			dropTracks: null,
 			currentTime: snappedTime,
 			currentMouseX: clientX,
 			currentMouseY: clientY,
@@ -679,6 +808,14 @@ export class ElementInteractionController {
 
 	private handleMouseUp = ({ clientX, clientY }: MouseEvent): void => {
 		if (this.session.kind === "pending") {
+			this.finishSession();
+			return;
+		}
+
+		if (this.session.kind === "trimming") {
+			const { plan } = this.session;
+			this.deps.trim.discard();
+			if (plan && plan.deltaTime !== 0) this.deps.trim.commit(plan.updates);
 			this.finishSession();
 			return;
 		}

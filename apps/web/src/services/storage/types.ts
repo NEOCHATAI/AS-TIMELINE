@@ -1,3 +1,4 @@
+import type { MatteFile } from "@/cutout/types";
 import type { MediaType } from "@/media/types";
 import type {
 	TProject,
@@ -14,6 +15,19 @@ export interface StorageAdapter<T> {
 	clear(): Promise<void>;
 }
 
+/** Who made a file from a stock library, for the credits of the finished video. */
+export interface MediaCredit {
+	title: string;
+	author: string;
+	/** "CC BY 4.0" */
+	licence: string;
+	licenceUrl?: string;
+	/** The page it came from. */
+	sourceUrl: string;
+	/** Name of that site. */
+	site: string;
+}
+
 export interface MediaAssetData {
 	id: string;
 	name: string;
@@ -27,6 +41,13 @@ export interface MediaAssetData {
 	hasAudio?: boolean;
 	ephemeral?: boolean;
 	thumbnailUrl?: string;
+	credit?: MediaCredit;
+	/** Its cut-outs; each has a file of its own. */
+	mattes?: Omit<MatteFile, "file">[];
+	/** Whether a light copy is stored beside it. */
+	hasProxy?: boolean;
+	/** Deleted, but its files stay until the project closes, so undo can bring it back. */
+	isRemoved?: boolean;
 }
 
 export type SerializedScene = Omit<TScene, "createdAt" | "updatedAt"> & {

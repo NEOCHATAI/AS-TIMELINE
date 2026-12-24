@@ -13,6 +13,8 @@ export interface TextBlockMeasurement {
 	visualCenterOffset: number;
 	height: number;
 	maxWidth: number;
+	/** Where the block's middle is from the anchor; absent when it is on it. */
+	originY?: number;
 }
 
 export type TextCanvasContext =
@@ -58,9 +60,11 @@ export function getMetricDescent({
 export function measureTextBlock({
 	lineMetrics,
 	lineHeightPx,
+	verticalAlign = "middle",
 }: {
 	lineMetrics: TextMetrics[];
 	lineHeightPx: number;
+	verticalAlign?: "top" | "middle" | "bottom";
 }): TextBlockMeasurement {
 	let maxWidth = 0;
 
@@ -72,7 +76,14 @@ export function measureTextBlock({
 	const height = lineCount * lineHeightPx;
 	const visualCenterOffset = ((lineCount - 1) * lineHeightPx) / 2;
 
-	return { visualCenterOffset, height, maxWidth };
+	return {
+		visualCenterOffset,
+		height,
+		maxWidth,
+		...(verticalAlign === "middle"
+			? {}
+			: { originY: verticalAlign === "top" ? height / 2 : -height / 2 }),
+	};
 }
 
 function getTextRect({
@@ -91,7 +102,7 @@ function getTextRect({
 
 	return {
 		left,
-		top: -block.height / 2,
+		top: -block.height / 2 + (block.originY ?? 0),
 		width: block.maxWidth,
 		height: block.height,
 	};
@@ -182,6 +193,42 @@ export function getTextVisualRect({
 	};
 }
 
+/** Where an underline or strikethrough goes on a line, or null without one. */
+export function getTextDecorationBar({
+	textDecoration,
+	lineY,
+	metrics,
+	scaledFontSize,
+}: {
+	textDecoration: string;
+	lineY: number;
+	metrics: TextMetrics;
+	scaledFontSize: number;
+}): { y: number; thickness: number } | null {
+	const thickness = Math.max(
+		1,
+		scaledFontSize * TEXT_DECORATION_THICKNESS_RATIO,
+	);
+	const descent = getMetricDescent({
+		metrics,
+		fallbackFontSize: scaledFontSize,
+	});
+	if (textDecoration === "underline") {
+		return { y: lineY + descent + thickness, thickness };
+	}
+	if (textDecoration === "line-through") {
+		const ascent = getMetricAscent({
+			metrics,
+			fallbackFontSize: scaledFontSize,
+		});
+		return {
+			y: lineY - (ascent - descent) * STRIKETHROUGH_VERTICAL_RATIO,
+			thickness,
+		};
+	}
+	return null;
+}
+
 export function drawTextDecoration({
 	ctx,
 	textDecoration,
@@ -199,29 +246,17 @@ export function drawTextDecoration({
 	scaledFontSize: number;
 	textAlign: CanvasTextAlign;
 }): void {
-	if (textDecoration === "none" || !textDecoration) return;
-
-	const thickness = Math.max(
-		1,
-		scaledFontSize * TEXT_DECORATION_THICKNESS_RATIO,
-	);
-	const ascent = getMetricAscent({ metrics, fallbackFontSize: scaledFontSize });
-	const descent = getMetricDescent({
+	const bar = getTextDecorationBar({
+		textDecoration,
+		lineY,
 		metrics,
-		fallbackFontSize: scaledFontSize,
+		scaledFontSize,
 	});
+	if (!bar) return;
 
 	let xStart = -lineWidth / 2;
 	if (textAlign === "left") xStart = 0;
 	if (textAlign === "right") xStart = -lineWidth;
 
-	if (textDecoration === "underline") {
-		const underlineY = lineY + descent + thickness;
-		ctx.fillRect(xStart, underlineY, lineWidth, thickness);
-	}
-
-	if (textDecoration === "line-through") {
-		const strikeY = lineY - (ascent - descent) * STRIKETHROUGH_VERTICAL_RATIO;
-		ctx.fillRect(xStart, strikeY, lineWidth, thickness);
-	}
+	ctx.fillRect(xStart, bar.y, lineWidth, bar.thickness);
 }

@@ -16,7 +16,9 @@ import {
 	ZERO_MEDIA_TIME,
 } from "@/wasm";
 import { useKeyframeSelection } from "@/timeline/hooks/element/use-keyframe-selection";
-import { getElementsAtTime, hasMediaId } from "@/timeline";
+import { hasMediaId } from "@/timeline";
+import { adjacentCut, clipsAt, splitTargets } from "@/timeline/edit-targets";
+import { toast } from "sonner";
 import { cancelInteraction } from "@/editor/cancel-interaction";
 import { invokeAction } from "@/actions";
 import { canToggleSourceAudio } from "@/timeline/audio-separation";
@@ -26,9 +28,26 @@ import {
 	type ScopeEntry,
 } from "@/selection/scope";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
+import { useNestedActions } from "@/nested/use-nested-actions";
+import { useCompositingActions } from "@/compositing/use-compositing-actions";
+import { useEditingActions } from "@/editing/use-editing-actions";
+import { useGradingActions } from "@/grading/use-grading-actions";
+import { useRangeActions } from "@/range/use-range-actions";
+import { useScriptActions } from "@/script-edit/use-script-actions";
+
+/** One short message at a time, so repeated key presses don't stack toasts. */
+function hint(message: string) {
+	toast(message, { id: "shortcut-hint", duration: 1400 });
+}
 
 export function useEditorActions() {
 	const editor = useEditor();
+	useNestedActions();
+	useRangeActions();
+	useScriptActions();
+	useEditingActions();
+	useCompositingActions();
+	useGradingActions();
 	const { selectedElements, setElementSelection } = useElementSelection();
 	const { selectedKeyframes, clearKeyframeSelection } = useKeyframeSelection();
 	const selectedMaskPointSelection = useEditor((e) =>
@@ -217,81 +236,97 @@ export function useEditorActions() {
 		undefined,
 	);
 
+	const trimAtPlayhead = (retainSide: "both" | "left" | "right") => {
+		const time = editor.playback.getCurrentTime();
+		const tracks = editor.scenes.getActiveScene().tracks;
+		const elements = splitTargets({ tracks, selected: selectedElements, time });
+		if (elements.length === 0) {
+			hint("No clip under the playhead");
+			return;
+		}
+
+		// Trimming the main track closes the gap, as CapCut does.
+		const ripple =
+			rippleEditingEnabled ||
+			(retainSide !== "both" && elements.every(({ trackId }) => trackId === tracks.main.id));
+		const right = editor.timeline.splitElements({
+			elements,
+			splitTime: time,
+			retainSide,
+			ripple,
+		});
+
+		if (retainSide === "right" && ripple && right.length > 0) {
+			const moved = editor.timeline.getElementsWithTracks({ elements: [right[0]] })[0];
+			if (moved) editor.playback.seek({ time: moved.element.startTime });
+		}
+	};
+
+	useActionHandler("split", () => trimAtPlayhead("both"), undefined);
+	useActionHandler("split-left", () => trimAtPlayhead("right"), undefined);
+	useActionHandler("split-right", () => trimAtPlayhead("left"), undefined);
+
 	useActionHandler(
-		"split",
+		"split-all",
 		() => {
-			const currentTime = editor.playback.getCurrentTime();
-			const tracks = editor.scenes.getActiveScene().tracks;
-			const elementsToSplit =
-				selectedElements.length > 0
-					? selectedElements
-					: getElementsAtTime({
-							tracks,
-							time: currentTime,
-						});
-
-			if (elementsToSplit.length === 0) return;
-
-			editor.timeline.splitElements({
-				elements: elementsToSplit,
-				splitTime: currentTime,
-			});
-		},
-		undefined,
-	);
-
-	useActionHandler(
-		"split-left",
-		() => {
-			const currentTime = editor.playback.getCurrentTime();
-			const tracks = editor.scenes.getActiveScene().tracks;
-			const elementsToSplit =
-				selectedElements.length > 0
-					? selectedElements
-					: getElementsAtTime({
-							tracks,
-							time: currentTime,
-						});
-
-			if (elementsToSplit.length === 0) return;
-
-			const rightSideElements = editor.timeline.splitElements({
-				elements: elementsToSplit,
-				splitTime: currentTime,
-				retainSide: "right",
-			});
-
-			if (rippleEditingEnabled && rightSideElements.length > 0) {
-				const firstRightElement = editor.timeline.getElementsWithTracks({
-					elements: [rightSideElements[0]],
-				})[0];
-				if (firstRightElement) {
-					editor.playback.seek({ time: firstRightElement.element.startTime });
-				}
+			const time = editor.playback.getCurrentTime();
+			const elements = clipsAt({ tracks: editor.scenes.getActiveScene().tracks, time });
+			if (elements.length === 0) {
+				hint("No clip under the playhead");
+				return;
 			}
+			editor.timeline.splitElements({ elements, splitTime: time });
 		},
 		undefined,
 	);
 
 	useActionHandler(
-		"split-right",
+		"cut-selected",
 		() => {
-			const currentTime = editor.playback.getCurrentTime();
-			const tracks = editor.scenes.getActiveScene().tracks;
-			const elementsToSplit =
-				selectedElements.length > 0
-					? selectedElements
-					: getElementsAtTime({
-							tracks,
-							time: currentTime,
-						});
+			if (selectedKeyframes.length > 0) {
+				if (!editor.clipboard.copy()) return;
+				editor.timeline.removeKeyframes({ keyframes: selectedKeyframes });
+				clearKeyframeSelection();
+				return;
+			}
+			if (selectedElements.length === 0 || !editor.clipboard.copy()) {
+				hint("Select a clip first");
+				return;
+			}
+			editor.timeline.deleteElements({ elements: selectedElements });
+		},
+		undefined,
+	);
 
-			if (elementsToSplit.length === 0) return;
+	useActionHandler(
+		"ripple-delete-selected",
+		() => {
+			if (selectedElements.length === 0) {
+				hint("Select a clip first");
+				return;
+			}
+			editor.timeline.deleteElements({ elements: selectedElements, ripple: true });
+		},
+		undefined,
+	);
 
-			editor.timeline.splitElements({
-				elements: elementsToSplit,
-				splitTime: currentTime,
-				retainSide: "left",
+	const jumpToCut = (direction: -1 | 1) => {
+		const ticks = adjacentCut({
+			tracks: editor.scenes.getActiveScene().tracks,
+			time: editor.playback.getCurrentTime(),
+			direction,
+		});
+		if (ticks !== null) editor.playback.seek({ time: mediaTime({ ticks }) });
+	};
+
+	useActionHandler("previous-cut", () => jumpToCut(-1), undefined);
+	useActionHandler("next-cut", () => jumpToCut(1), undefined);
+
+	useActionHandler(
+		"save-project",
+		() => {
+			void editor.save.flush().then(() => {
+				if (!editor.save.getHasFailed()) hint("Project saved");
 			});
 		},
 		undefined,
@@ -414,6 +449,10 @@ export function useEditorActions() {
 	useActionHandler(
 		"duplicate-selected",
 		() => {
+			if (selectedElements.length === 0) {
+				hint("Select a clip first");
+				return;
+			}
 			editor.timeline.duplicateElements({
 				elements: selectedElements,
 			});
@@ -424,6 +463,10 @@ export function useEditorActions() {
 	useActionHandler(
 		"toggle-elements-muted-selected",
 		() => {
+			if (selectedElements.length === 0) {
+				hint("Select a clip first");
+				return;
+			}
 			editor.timeline.toggleElementsMuted({ elements: selectedElements });
 		},
 		undefined,
@@ -432,6 +475,10 @@ export function useEditorActions() {
 	useActionHandler(
 		"toggle-elements-visibility-selected",
 		() => {
+			if (selectedElements.length === 0) {
+				hint("Select a clip first");
+				return;
+			}
 			editor.timeline.toggleElementsVisibility({ elements: selectedElements });
 		},
 		undefined,
@@ -465,6 +512,7 @@ export function useEditorActions() {
 		"toggle-snapping",
 		() => {
 			toggleSnapping();
+			hint(useTimelineStore.getState().snappingEnabled ? "Snapping on" : "Snapping off");
 		},
 		undefined,
 	);
@@ -473,6 +521,7 @@ export function useEditorActions() {
 		"toggle-ripple-editing",
 		() => {
 			toggleRippleEditing();
+			hint(useTimelineStore.getState().rippleEditingEnabled ? "Ripple editing on" : "Ripple editing off");
 		},
 		undefined,
 	);

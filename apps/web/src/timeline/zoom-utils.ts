@@ -25,6 +25,24 @@ export function getTimelineZoomMin({
 	return Math.min(TIMELINE_ZOOM_MAX, zoomToFit);
 }
 
+/**
+ * "Fit whole video": the video fills nearly all of the timeline. The minimum
+ * zoom above is smaller on purpose, to leave empty room when zooming out.
+ */
+export function getTimelineZoomToFit({
+	duration,
+	containerWidth,
+}: {
+	duration: number;
+	containerWidth: number;
+}): number {
+	const seconds = Math.max(duration / TICKS_PER_SECOND, 1);
+	return Math.min(
+		TIMELINE_ZOOM_MAX,
+		(containerWidth * 0.92) / (seconds * BASE_TIMELINE_PIXELS_PER_SECOND),
+	);
+}
+
 export function getTimelinePaddingPx({
 	containerWidth,
 	zoomLevel,

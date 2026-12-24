@@ -46,7 +46,7 @@ export function TransformHandles({
 
 	if (!hasVisualSelection || !selectedWithBounds) return null;
 
-	const { bounds, element } = selectedWithBounds;
+	const { bounds, element, standing } = selectedWithBounds;
 	if (!isVisualElement(element)) return null;
 
 	const displayScale = viewport.getDisplayScale();
@@ -87,6 +87,20 @@ export function TransformHandles({
 			className="pointer-events-none absolute inset-0 overflow-hidden"
 			aria-hidden
 		>
+			{standing && (
+				<svg className="absolute inset-0 size-full overflow-visible" data-testid="standing-outline">
+					<title>Outline of the 3D clip</title>
+					<polygon
+						points={standing.outline
+							.map(({ x, y }) => toOverlay({ canvasX: x, canvasY: y }))
+							.map(({ x, y }) => `${x},${y}`)
+							.join(" ")}
+						className="stroke-primary fill-none"
+						strokeWidth={1.5}
+						strokeDasharray="5 4"
+					/>
+				</svg>
+			)}
 			<BoundingBoxOutline
 				center={center}
 				outlineWidth={outlineWidth}

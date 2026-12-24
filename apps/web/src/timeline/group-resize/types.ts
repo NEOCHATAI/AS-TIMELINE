@@ -21,6 +21,8 @@ export interface GroupResizeUpdate extends ElementRef {
 		trimEnd: MediaTime;
 		startTime: MediaTime;
 		duration: MediaTime;
+		/** Only for clips with a speed curve, which moves with the clip's start. */
+		retime?: RetimeConfig;
 	};
 }
 
@@ -34,4 +36,18 @@ export interface ComputeGroupResizeArgs {
 	side: ResizeSide;
 	deltaTime: MediaTime;
 	fps: FrameRate;
+}
+
+/** One edge of one clip. */
+export interface ResizeEdge {
+	member: GroupResizeMember;
+	side: ResizeSide;
+}
+
+export interface ComputeEdgeResizeArgs {
+	edges: ResizeEdge[];
+	deltaTime: MediaTime;
+	fps: FrameRate;
+	/** How far the edges may move for reasons of the caller's own. */
+	limits?: { min: MediaTime | null; max: MediaTime | null };
 }

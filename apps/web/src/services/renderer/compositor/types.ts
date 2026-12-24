@@ -1,5 +1,5 @@
 import type { BlendMode } from "@/rendering";
-import type { EffectPass } from "@/effects/types";
+import type { EffectPass, GpuEffectInstance } from "@/effects/types";
 
 export type FrameDescriptor = {
 	width: number;
@@ -23,6 +23,11 @@ export type FrameItemDescriptor =
 	| {
 			type: "sceneEffect";
 			effectPassGroups: EffectPass[][];
+	  }
+	| {
+			/** GPU effects over everything drawn so far (handled before the engine). */
+			type: "gpuSceneEffect";
+			effects: GpuEffectInstance[];
 	  };
 
 export type QuadTransformDescriptor = {
@@ -54,6 +59,8 @@ export type ExternalTextureDescriptor = {
 	kind: "external";
 	id: string;
 	source: CanvasImageSource;
+	/** Set when `source` is redrawn in place, so it is uploaded again. */
+	version?: number;
 	width: number;
 	height: number;
 };

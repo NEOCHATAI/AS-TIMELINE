@@ -1,9 +1,7 @@
 import { drawCssBackground } from "@/gradients";
-import { getMaskDefinition } from "@/masks";
 import { incrementCounter } from "@/diagnostics/render-perf";
 import type { AnyBaseNode } from "../nodes/base-node";
 import type { CanvasRenderer } from "../canvas-renderer";
-import { createCanvasSurface } from "../canvas-utils";
 import { BlurBackgroundNode } from "../nodes/blur-background-node";
 import { ColorNode } from "../nodes/color-node";
 import { EffectLayerNode } from "../nodes/effect-layer-node";
@@ -14,28 +12,44 @@ import {
 import { ImageNode } from "../nodes/image-node";
 import { RootNode } from "../nodes/root-node";
 import { StickerNode } from "../nodes/sticker-node";
-import { renderTextToContext, TextNode } from "../nodes/text-node";
+import { TextNode } from "../nodes/text-node";
 import { VideoNode } from "../nodes/video-node";
 import type { ResolvedVisualSourceNodeState } from "../nodes/visual-node";
 import type {
 	FrameDescriptor,
 	FrameItemDescriptor,
-	LayerMaskDescriptor,
 	QuadTransformDescriptor,
-	TextureCanvasDrawFn,
 	TextureUploadDescriptor,
 } from "./types";
 import { DEFAULT_GRAPHIC_SOURCE_SIZE } from "@/graphics";
+import type { ActiveTransition } from "@/transitions/resolve";
+import { identityKey } from "./identity-key";
+import { composeTransition, type ClipPicture } from "../fx/transition-layer";
+import { placeCamera, type Camera } from "@/space/camera";
+import { filmClips, filmedClip, type StandingClip } from "../space/film-clips";
+import { applyLayerStyle } from "./layer-style";
+import { buildMaskLayers } from "./mask-layers";
+import { cutWithStencil } from "./matte-picture";
+import {
+	describeTextPicture,
+	placeTextPicture,
+	textEffectPasses,
+} from "./text-picture";
 
 export async function buildFrameDescriptor({
 	node,
 	renderer,
+	path = "root",
 }: {
 	node: AnyBaseNode;
 	renderer: CanvasRenderer;
+	/** Starts the names of the textures, so pictures drawn for one frame keep theirs apart. */
+	path?: string;
 }): Promise<{
 	frame: FrameDescriptor;
 	textures: TextureUploadDescriptor[];
+	/** Something in the picture covers all of it. */
+	isCovered: boolean;
 }> {
 	const items: FrameItemDescriptor[] = [];
 	const textures = new Map<string, TextureUploadDescriptor>();
@@ -43,10 +57,16 @@ export async function buildFrameDescriptor({
 	await collectNode({
 		node,
 		renderer,
-		path: "root",
+		path,
 		items,
 		textures,
 	});
+	const covers = (child: AnyBaseNode) => {
+		if (child instanceof ColorNode || child instanceof BlurBackgroundNode) return true;
+		if (runningTransition(child)) return false;
+		const own = items.filter((item) => item.type === "layer" && item.textureId.startsWith(`${path}:${node.children.indexOf(child)}:`));
+		return coversCanvas({ node: child, items: own, renderer });
+	};
 
 	incrementCounter({ name: "frameItems", by: items.length });
 	incrementCounter({ name: "frameTextures", by: textures.size });
@@ -61,6 +81,7 @@ export async function buildFrameDescriptor({
 			items,
 		},
 		textures: [...textures.values()],
+		isCovered: node.children.some(covers),
 	};
 }
 
@@ -70,23 +91,18 @@ async function collectNode({
 	path,
 	items,
 	textures,
+	camera = placeCamera({ canvas: { width: renderer.width, height: renderer.height } }),
 }: {
 	node: AnyBaseNode;
 	renderer: CanvasRenderer;
 	path: string;
 	items: FrameItemDescriptor[];
 	textures: Map<string, TextureUploadDescriptor>;
+	camera?: Camera;
 }): Promise<void> {
 	if (node instanceof RootNode) {
-		for (let index = 0; index < node.children.length; index++) {
-			await collectNode({
-				node: node.children[index],
-				renderer,
-				path: `${path}:${index}`,
-				items,
-				textures,
-			});
-		}
+		const clips = node.children.filter((child) => !node.stencils.has(child));
+		await collectClips({ root: node, clips, renderer, path, filmPath: `${path}:space`, items, textures, camera: activeCamera({ node, renderer }) });
 		return;
 	}
 
@@ -121,13 +137,20 @@ async function collectNode({
 	}
 
 	if (node instanceof EffectLayerNode) {
-		if (!node.resolved || node.resolved.passes.length === 0) {
+		if (!node.resolved) {
 			return;
 		}
-		items.push({
-			type: "sceneEffect",
-			effectPassGroups: [node.resolved.passes],
-		});
+		if (node.resolved.gpuEffects.length > 0) {
+			items.push({
+				type: "gpuSceneEffect",
+				effects: node.resolved.gpuEffects,
+			});
+		} else if (node.resolved.passes.length > 0) {
+			items.push({
+				type: "sceneEffect",
+				effectPassGroups: [node.resolved.passes],
+			});
+		}
 		return;
 	}
 
@@ -141,7 +164,7 @@ async function collectNode({
 		// Backdrop pixels come from a decoded video/image frame whose identity
 		// already changes when it changes. Hashing the source reference is
 		// enough to let us skip redraws on frozen frames.
-		const contentHash = `blur:${identityKey(backdropSource.source)}:${backdropSource.width}x${backdropSource.height}:${width}x${height}`;
+		const contentHash = `blur:${identityKey(backdropSource.source)}:${backdropSource.version ?? ""}:${backdropSource.width}x${backdropSource.height}:${width}x${height}`;
 		textures.set(textureId, {
 			kind: "rendered",
 			id: textureId,
@@ -201,8 +224,166 @@ async function collectNode({
 			path,
 			items,
 			textures,
+			camera,
 		});
 	}
+}
+
+/** Puts clips of one timeline over each other, in the order given. */
+async function collectClips({
+	root,
+	clips,
+	renderer,
+	path,
+	filmPath,
+	items,
+	textures,
+	camera,
+}: {
+	root: RootNode;
+	clips: readonly AnyBaseNode[];
+	renderer: CanvasRenderer;
+	path: string;
+	/** Names the pictures of clips that stand in space together. */
+	filmPath: string;
+	items: FrameItemDescriptor[];
+	textures: Map<string, TextureUploadDescriptor>;
+	camera: Camera;
+}): Promise<void> {
+	// Clips that stand in space, until something flat has to go on top of them.
+	const standing: StandingClip[] = [];
+	let shots = 0;
+	const film = () => {
+		if (standing.length === 0) return;
+		items.push(...filmClips({ clips: standing.splice(0), camera, textures, id: `${filmPath}:${shots++}` }));
+	};
+	// Clips on their way out, waiting for the one that replaces them.
+	const leaving = new Map<string, ClipPicture>();
+	for (const child of clips) {
+		const childPath = `${path}:${root.children.indexOf(child)}`;
+		const transition = runningTransition(child);
+		const matte = root.mattes.get(child);
+		let own: FrameItemDescriptor[] = [];
+		await collectNode({ node: child, renderer, path: childPath, items: own, textures, camera });
+		const filmed = filmedClip({ node: child, items: own, camera });
+		const isStanding = filmed && !filmed.isFlat && !transition && !matte;
+		if (isStanding) {
+			standing.push(filmed.clip);
+			if (filmed.rest.length === 0) continue;
+			own = filmed.rest;
+		}
+		if (own.length === 0 && !transition) continue;
+		film();
+		if (filmed && !isStanding) {
+			// The camera's lens blur is only for clips that stand in space.
+			own = [...filmClips({ clips: [filmed.clip], camera: filmed.isFlat ? { ...camera, blur: 0 } : camera, textures, id: `${childPath}:space` }), ...filmed.rest];
+		}
+		if (!transition && !matte) {
+			items.push(...own);
+			continue;
+		}
+		let opaque = !filmed && coversCanvas({ node: child, items: own, renderer });
+		if (matte) {
+			const stencil: FrameItemDescriptor[] = [];
+			await collectClips({ root, clips: matte.stencils, renderer, path, filmPath: `${childPath}:stencil-space`, items: stencil, textures, camera });
+			own = cutWithStencil({
+				renderer,
+				id: `${childPath}:matte`,
+				textures,
+				clip: { items: own, opaque },
+				stencil: { items: stencil, opaque: false },
+				mode: matte.mode,
+			});
+			opaque = false;
+		}
+		if (!transition) {
+			items.push(...own);
+			continue;
+		}
+		items.push(...applyShaderTransitions({ picture: { items: own, opaque }, transition, leaving, renderer, path: childPath, textures }));
+	}
+	film();
+	// The next clip has nothing to show (still loading, say), so these just stay.
+	for (const { items: waiting } of leaving.values()) items.push(...waiting);
+}
+
+/** The camera layer that counts now: the top one, or the standard camera without any. */
+function activeCamera({ node, renderer }: { node: RootNode; renderer: CanvasRenderer }): Camera {
+	const layers = node.children.filter((child): child is EffectLayerNode => child instanceof EffectLayerNode);
+	return placeCamera({
+		settings: layers.findLast(({ resolved }) => resolved?.camera)?.resolved?.camera,
+		canvas: { width: renderer.width, height: renderer.height },
+	});
+}
+
+function runningTransition(node: AnyBaseNode): ActiveTransition | null {
+	const resolved = node.resolved as { transition?: ActiveTransition } | null | undefined;
+	const transition = resolved?.transition;
+	return transition && transition.shaders.length > 0 ? transition : null;
+}
+
+function applyShaderTransitions({
+	picture,
+	transition,
+	leaving,
+	renderer,
+	path,
+	textures,
+}: {
+	picture: ClipPicture;
+	transition: ActiveTransition;
+	leaving: Map<string, ClipPicture>;
+	renderer: CanvasRenderer;
+	path: string;
+	textures: Map<string, TextureUploadDescriptor>;
+}): FrameItemDescriptor[] {
+	let current = picture;
+	for (const [index, shader] of transition.shaders.entries()) {
+		if (shader.side === "from" && shader.link) {
+			leaving.set(shader.link, current);
+			return [];
+		}
+		const isArriving = shader.side === "to";
+		const other = isArriving && shader.link ? leaving.get(shader.link) : undefined;
+		if (shader.link) leaving.delete(shader.link);
+		current = composeTransition({
+			renderer,
+			id: `${path}:shader-transition:${index}`,
+			textures,
+			shader,
+			seconds: transition.seconds,
+			from: isArriving ? (other ?? null) : current,
+			to: isArriving ? current : null,
+		});
+	}
+	return current.items;
+}
+
+/** True for a plain video that fills the canvas: nothing shows through it. */
+function coversCanvas({
+	node,
+	items,
+	renderer,
+}: {
+	node: AnyBaseNode;
+	items: FrameItemDescriptor[];
+	renderer: CanvasRenderer;
+}): boolean {
+	const [layer] = items;
+	if (!(node instanceof VideoNode) || node.params.nested || items.length !== 1 || layer.type !== "layer") return false;
+	// Cut out by a stencil, say: then it is a picture of the canvas, not the video itself.
+	if (!layer.textureId.endsWith(":source")) return false;
+	if ((node.resolved?.gpuEffects.length ?? 0) > 0 || layer.effectPassGroups.length > 0) return false;
+	const { transform, opacity, mask } = layer;
+	return (
+		mask === null &&
+		opacity >= 1 &&
+		transform.rotationDegrees === 0 &&
+		transform.centerX - transform.width / 2 <= 0.01 &&
+		transform.centerY - transform.height / 2 <= 0.01 &&
+		transform.centerX + transform.width / 2 >= renderer.width - 0.01 &&
+		transform.centerY + transform.height / 2 >= renderer.height - 0.01
+	);
 }
 
 async function collectVisualSourceNode({
@@ -239,14 +420,20 @@ async function collectVisualSourceNode({
 			? DEFAULT_GRAPHIC_SOURCE_SIZE
 			: (node.resolved as ResolvedVisualSourceNodeState).sourceHeight;
 
+	const version =
+		node instanceof GraphicNode
+			? undefined
+			: (node.resolved as ResolvedVisualSourceNodeState).sourceVersion;
 	const textureId = `${path}:source`;
-	textures.set(textureId, {
+	const external: TextureUploadDescriptor = {
 		kind: "external",
 		id: textureId,
 		source,
+		version,
 		width: sourceWidth,
 		height: sourceHeight,
-	});
+	};
+	textures.set(textureId, external);
 
 	const transform = computeVisualTransform({
 		renderer,
@@ -254,25 +441,40 @@ async function collectVisualSourceNode({
 		sourceWidth,
 		sourceHeight,
 	});
-	const { mask, strokeLayer } = buildMaskArtifacts({
-		node,
+	const { mask, strokeLayer } = buildMaskLayers({
+		masks: node.resolved.masks,
 		renderer,
 		path,
 		transform,
 		textures,
 	});
 
-	items.push({
-		type: "layer",
-		textureId,
-		transform,
-		opacity: node.resolved.opacity,
-		blendMode: node.params.blendMode ?? "normal",
-		effectPassGroups: node.resolved.effectPasses,
-		mask,
+	const { layer, flash } = applyLayerStyle({
+		renderer,
+		path,
+		textures,
+		layer: {
+			type: "layer",
+			textureId,
+			transform,
+			opacity: node.resolved.opacity,
+			blendMode: node.params.blendMode ?? "normal",
+			effectPassGroups: node.resolved.effectPasses,
+			mask,
+		},
+		gpuEffects: node.resolved.gpuEffects,
+		transition: node.resolved.transition,
+		// Graphics redraw into one canvas, so their settings are part of the key.
+		sourceKey: `${identityKey(source)}:${version ?? ""}:${node instanceof GraphicNode ? JSON.stringify(node.resolved.resolvedParams) : ""}`,
+		drawSource: (ctx) => ctx.drawImage(source, 0, 0, sourceWidth, sourceHeight),
+		sourceSize: { width: sourceWidth, height: sourceHeight },
 	});
+	items.push(layer);
 	if (strokeLayer) {
 		items.push(strokeLayer);
+	}
+	if (flash) {
+		items.push(flash);
 	}
 }
 
@@ -282,12 +484,14 @@ function collectTextNode({
 	path,
 	items,
 	textures,
+	camera,
 }: {
 	node: TextNode;
 	renderer: CanvasRenderer;
 	path: string;
 	items: FrameItemDescriptor[];
 	textures: Map<string, TextureUploadDescriptor>;
+	camera: Camera;
 }) {
 	if (!node.resolved) {
 		return;
@@ -295,33 +499,39 @@ function collectTextNode({
 
 	const textureId = `${path}:text`;
 	const { width, height } = renderer;
-	// Text output is fully determined by node.params + node.resolved. Both are
-	// plain data we can stringify cheaply; the resolved measured layout is the
-	// expensive part of text setup, so stringifying it here is orders of
-	// magnitude cheaper than re-rasterizing when nothing changed.
-	const contentHash = `text:${width}x${height}:${JSON.stringify({
-		params: node.params,
-		resolved: node.resolved,
-	})}`;
+	const picture = describeTextPicture({ node, width, height, camera });
+	const { region, density, contentHash, draw } = picture;
 	textures.set(textureId, {
 		kind: "rendered",
 		id: textureId,
 		contentHash,
-		width,
-		height,
-		draw: (ctx) => {
-			renderTextToContext({ node, ctx });
+		width: Math.round(region.width * density),
+		height: Math.round(region.height * density),
+		draw,
+	});
+	const { layer, flash } = applyLayerStyle({
+		renderer,
+		path,
+		textures,
+		layer: {
+			type: "layer",
+			textureId,
+			transform: placeTextPicture({ node, region, width, height }),
+			opacity: node.resolved.opacity * (node.resolved.motion?.opacity ?? 1),
+			blendMode: node.params.blendMode ?? "normal",
+			effectPassGroups: textEffectPasses({ node, width, height }),
+			mask: null,
 		},
+		gpuEffects: node.resolved.gpuEffects,
+		transition: node.resolved.transition,
+		sourceKey: contentHash,
+		drawSource: draw,
+		sourceSize: { width, height },
 	});
-	items.push({
-		type: "layer",
-		textureId,
-		transform: fullCanvasTransform(renderer),
-		opacity: node.resolved.opacity,
-		blendMode: node.params.blendMode ?? "normal",
-		effectPassGroups: node.resolved.effectPasses,
-		mask: null,
-	});
+	items.push(layer);
+	if (flash) {
+		items.push(flash);
+	}
 }
 
 function computeVisualTransform({
@@ -367,215 +577,4 @@ function fullCanvasTransform(
 		flipX: false,
 		flipY: false,
 	};
-}
-
-function buildMaskArtifacts({
-	node,
-	renderer,
-	path,
-	transform,
-	textures,
-}: {
-	node: VideoNode | ImageNode | StickerNode | GraphicNode;
-	renderer: CanvasRenderer;
-	path: string;
-	transform: QuadTransformDescriptor;
-	textures: Map<string, TextureUploadDescriptor>;
-}): {
-	mask: LayerMaskDescriptor | null;
-	strokeLayer: FrameItemDescriptor | null;
-} {
-	const mask = node.params.masks?.[0];
-	if (!mask) {
-		return { mask: null, strokeLayer: null };
-	}
-
-	const definition = getMaskDefinition(mask.type);
-
-	if (definition.isActive?.(mask.params) === false) {
-		return { mask: null, strokeLayer: null };
-	}
-
-	const { body } = definition.renderer;
-	const usesOpaqueFastPath =
-		body.kind === "drawWithFeather" &&
-		mask.params.feather === 0 &&
-		Boolean(body.opaqueFastPath);
-	// drawWithFeather renderers encode feathering analytically in their canvas output
-	// (e.g. split mask uses a linear gradient instead of JFA). The descriptor feather is
-	// zeroed so the GPU compositor copies the mask texture as-is and does not run a second
-	// JFA feather pass on top of an already-soft texture.
-	const feather = body.kind === "drawWithFeather" ? 0 : mask.params.feather;
-
-	const maskTextureId = `${path}:mask`;
-	const { width: canvasWidth, height: canvasHeight } = renderer;
-	const maskContentHash = `mask:${mask.type}:${JSON.stringify(mask.params)}:${transformHash(transform)}:${canvasWidth}x${canvasHeight}:body=${body.kind}:fastPath=${usesOpaqueFastPath}`;
-	const drawMask: TextureCanvasDrawFn = (ctx) => {
-		const { canvas: elementMaskCanvas, context: elementMaskCtx } =
-			createCanvasSurface({
-				width: Math.round(transform.width),
-				height: Math.round(transform.height),
-			});
-
-		switch (body.kind) {
-			case "fillPath": {
-				const path2d = body.buildPath({
-					resolvedParams: mask.params,
-					width: transform.width,
-					height: transform.height,
-				});
-				elementMaskCtx.fillStyle = "white";
-				elementMaskCtx.fill(path2d);
-				break;
-			}
-			case "drawOpaque":
-				body.drawOpaque({
-					resolvedParams: mask.params,
-					ctx: elementMaskCtx,
-					width: Math.round(transform.width),
-					height: Math.round(transform.height),
-				});
-				break;
-			case "drawWithFeather":
-				if (usesOpaqueFastPath && body.opaqueFastPath) {
-					const path2d = body.opaqueFastPath.buildPath({
-						resolvedParams: mask.params,
-						width: transform.width,
-						height: transform.height,
-					});
-					elementMaskCtx.fillStyle = "white";
-					elementMaskCtx.fill(path2d);
-				} else {
-					body.drawWithFeather({
-						resolvedParams: mask.params,
-						ctx: elementMaskCtx,
-						width: Math.round(transform.width),
-						height: Math.round(transform.height),
-						feather: mask.params.feather,
-					});
-				}
-				break;
-		}
-
-		drawTransformedCanvas({ ctx, source: elementMaskCanvas, transform });
-	};
-	textures.set(maskTextureId, {
-		kind: "rendered",
-		id: maskTextureId,
-		contentHash: maskContentHash,
-		width: canvasWidth,
-		height: canvasHeight,
-		draw: drawMask,
-	});
-
-	const stroke = definition.renderer.stroke;
-	const hasStroke = mask.params.strokeWidth > 0 && Boolean(stroke);
-	let strokeLayer: FrameItemDescriptor | null = null;
-	if (hasStroke && stroke) {
-		const strokeTextureId = `${path}:mask-stroke`;
-		const strokeContentHash = `stroke:${mask.type}:${JSON.stringify(mask.params)}:${transformHash(transform)}:${canvasWidth}x${canvasHeight}:stroke=${stroke.kind}`;
-		const drawStroke: TextureCanvasDrawFn = (ctx) => {
-			const { canvas: strokeCanvas, context: strokeCtx } = createCanvasSurface({
-				width: Math.round(transform.width),
-				height: Math.round(transform.height),
-			});
-
-			switch (stroke.kind) {
-				case "renderStroke":
-					stroke.renderStroke({
-						resolvedParams: mask.params,
-						ctx: strokeCtx,
-						width: transform.width,
-						height: transform.height,
-					});
-					break;
-				case "strokeFromPath": {
-					const strokePath = stroke.buildStrokePath({
-						resolvedParams: mask.params,
-						width: transform.width,
-						height: transform.height,
-					});
-					strokeCtx.strokeStyle = mask.params.strokeColor;
-					strokeCtx.lineWidth = mask.params.strokeWidth;
-					strokeCtx.stroke(strokePath);
-					break;
-				}
-			}
-
-			drawTransformedCanvas({ ctx, source: strokeCanvas, transform });
-		};
-		textures.set(strokeTextureId, {
-			kind: "rendered",
-			id: strokeTextureId,
-			contentHash: strokeContentHash,
-			width: canvasWidth,
-			height: canvasHeight,
-			draw: drawStroke,
-		});
-		strokeLayer = {
-			type: "layer",
-			textureId: strokeTextureId,
-			transform: fullCanvasTransform(renderer),
-			opacity: 1,
-			blendMode: "normal",
-			effectPassGroups: [],
-			mask: null,
-		};
-	}
-
-	return {
-		mask: {
-			textureId: maskTextureId,
-			feather,
-			inverted: mask.params.inverted,
-		},
-		strokeLayer,
-	};
-}
-
-function drawTransformedCanvas({
-	ctx,
-	source,
-	transform,
-}: {
-	ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
-	source: CanvasImageSource;
-	transform: QuadTransformDescriptor;
-}) {
-	const x = transform.centerX - transform.width / 2;
-	const y = transform.centerY - transform.height / 2;
-	const flipX = transform.flipX ? -1 : 1;
-	const flipY = transform.flipY ? -1 : 1;
-	const requiresTransform =
-		transform.rotationDegrees !== 0 || flipX !== 1 || flipY !== 1;
-
-	ctx.save();
-	if (requiresTransform) {
-		ctx.translate(transform.centerX, transform.centerY);
-		ctx.rotate((transform.rotationDegrees * Math.PI) / 180);
-		ctx.scale(flipX, flipY);
-		ctx.translate(-transform.centerX, -transform.centerY);
-	}
-	ctx.drawImage(source, x, y, transform.width, transform.height);
-	ctx.restore();
-}
-
-function transformHash(transform: QuadTransformDescriptor): string {
-	return `${transform.centerX}:${transform.centerY}:${transform.width}:${transform.height}:${transform.rotationDegrees}:${transform.flipX ? 1 : 0}:${transform.flipY ? 1 : 0}`;
-}
-
-// Stable identity key for CanvasImageSource. Using a WeakMap → counter keeps
-// hash string length bounded and avoids holding sources alive.
-const identityKeys = new WeakMap<object, number>();
-let nextIdentity = 1;
-function identityKey(source: CanvasImageSource): string {
-	if (typeof source === "object" && source !== null) {
-		let key = identityKeys.get(source);
-		if (key === undefined) {
-			key = nextIdentity++;
-			identityKeys.set(source, key);
-		}
-		return `@${key}`;
-	}
-	return "@?";
 }

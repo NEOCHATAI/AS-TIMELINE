@@ -4,26 +4,31 @@ import { persist } from "zustand/middleware";
 import {
 	ArrowRightDoubleIcon,
 	ClosedCaptionIcon,
+	NoteEditIcon,
+	VoiceIcon,
 	Folder03Icon,
+	GlobalSearchIcon,
 	Happy01Icon,
-	HeadphonesIcon,
+	Layout01Icon,
 	MagicWand05Icon,
 	TextIcon,
 	Settings01Icon,
-	SlidersHorizontalIcon,
 	ColorsIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 
 export const TAB_KEYS = [
 	"media",
-	"sounds",
+	"stock",
+	"templates",
 	"text",
 	"stickers",
 	"effects",
 	"transitions",
+	"looks",
 	"captions",
-	"adjustment",
+	"script",
+	"speech",
 	"settings",
 ] as const;
 
@@ -40,17 +45,21 @@ export const tabs = {
 		icon: createHugeiconsIcon({ icon: Folder03Icon }),
 		label: "Media",
 	},
-	sounds: {
-		icon: createHugeiconsIcon({ icon: HeadphonesIcon }),
-		label: "Sounds",
+	stock: {
+		icon: createHugeiconsIcon({ icon: GlobalSearchIcon }),
+		label: "Stock",
+	},
+	templates: {
+		icon: createHugeiconsIcon({ icon: Layout01Icon }),
+		label: "Templates",
 	},
 	text: {
 		icon: createHugeiconsIcon({ icon: TextIcon }),
-		label: "Text",
+		label: "Titles",
 	},
 	stickers: {
 		icon: createHugeiconsIcon({ icon: Happy01Icon }),
-		label: "Stickers",
+		label: "Elements",
 	},
 	effects: {
 		icon: createHugeiconsIcon({ icon: MagicWand05Icon }),
@@ -60,13 +69,21 @@ export const tabs = {
 		icon: createHugeiconsIcon({ icon: ArrowRightDoubleIcon }),
 		label: "Transitions",
 	},
+	looks: {
+		icon: createHugeiconsIcon({ icon: ColorsIcon }),
+		label: "Looks",
+	},
 	captions: {
 		icon: createHugeiconsIcon({ icon: ClosedCaptionIcon }),
 		label: "Captions",
 	},
-	adjustment: {
-		icon: createHugeiconsIcon({ icon: SlidersHorizontalIcon }),
-		label: "Adjustment",
+	script: {
+		icon: createHugeiconsIcon({ icon: NoteEditIcon }),
+		label: "Script",
+	},
+	speech: {
+		icon: createHugeiconsIcon({ icon: VoiceIcon }),
+		label: "Read aloud",
 	},
 	settings: {
 		icon: createHugeiconsIcon({ icon: Settings01Icon }),

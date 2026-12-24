@@ -19,8 +19,7 @@
 			}
 		],
 		"paths": {
-			"@/*": ["./src/*"],
-			"content-collections": ["./.content-collections/generated"]
+			"@/*": ["./src/*"]
 		},
 		"forceConsistentCasingInFileNames": true
 	},
@@ -35,5 +34,5 @@
 		"src/stores/timeline-store.ts",
 		".next/dev/types/**/*.ts"
 	],
-	"exclude": ["node_modules"]
+	"exclude": ["node_modules", "out", "**/__tests__/**", "scripts"]
 }

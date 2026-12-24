@@ -6,6 +6,7 @@ import type {
 	DiscreteAnimationChannel,
 	DiscreteAnimationKey,
 	ElementAnimations,
+	ExpressionContext,
 	ScalarAnimationChannel,
 	ScalarAnimationKey,
 	ScalarCurveKeyframePatch,
@@ -27,6 +28,14 @@ import {
 	getDefaultRightHandle,
 	solveBezierProgressForTime,
 } from "./bezier";
+import {
+	carryExpression,
+	type ExpressionChannel,
+	getKeyframedValueAtTime,
+	hasExpression,
+	updateExpressionDurations,
+	withChannelKeys,
+} from "./expression-channel";
 import {
 	getChannelValueAtTime,
 	getScalarSegmentInterpolation,
@@ -53,17 +62,18 @@ function isNearlySameTime({
 	return leftTime === rightTime;
 }
 
-function hasChannelKeys({
+/** Keyframes or a formula: something worth keeping. */
+function hasChannelContent({
 	channel,
 }: {
 	channel: AnimationChannel | undefined;
 }): boolean {
-	return Boolean(channel && channel.keys.length > 0);
+	return Boolean(channel && channel.keys.length > 0) || hasExpression(channel);
 }
 
 function hasChannelData({ data }: { data: ChannelData | undefined }): boolean {
 	return getChannelsFromData({ data }).some((channel) =>
-		hasChannelKeys({ channel }),
+		hasChannelContent({ channel }),
 	);
 }
 
@@ -154,7 +164,7 @@ function setChannelInData({
 		return channel;
 	}
 	const components = isCompositeChannelData(data) ? { ...data } : {};
-	if (channel && hasChannelKeys({ channel })) {
+	if (channel && hasChannelContent({ channel })) {
 		components[componentKey] = channel;
 	} else {
 		delete components[componentKey];
@@ -411,10 +421,7 @@ function upsertScalarChannelKey({
 						: keys[existingIndex],
 			});
 			return normalizeScalarChannel({
-				channel: {
-					keys,
-					extrapolation: normalizedChannel.extrapolation,
-				},
+				channel: withChannelKeys({ channel: normalizedChannel, keys }),
 			});
 		}
 	}
@@ -437,10 +444,7 @@ function upsertScalarChannelKey({
 					: keys[existingAtTimeIndex],
 		});
 		return normalizeScalarChannel({
-			channel: {
-				keys,
-				extrapolation: normalizedChannel.extrapolation,
-			},
+			channel: withChannelKeys({ channel: normalizedChannel, keys }),
 		});
 	}
 
@@ -453,10 +457,7 @@ function upsertScalarChannelKey({
 		}),
 	);
 	return normalizeScalarChannel({
-		channel: {
-			keys,
-			extrapolation: normalizedChannel.extrapolation,
-		},
+		channel: withChannelKeys({ channel: normalizedChannel, keys }),
 	});
 }
 
@@ -629,15 +630,16 @@ export function removeKeyframe({
 
 	if (isScalarChannel(channel)) {
 		const nextKeys = channel.keys.filter((keyframe) => keyframe.id !== keyframeId);
-		if (nextKeys.length === 0) {
+		if (nextKeys.length === channel.keys.length) {
+			return channel;
+		}
+		// The formula outlives the last keyframe.
+		if (nextKeys.length === 0 && !hasExpression(channel)) {
 			return undefined;
 		}
 
 		return normalizeScalarChannel({
-			channel: {
-				...channel,
-				keys: nextKeys,
-			},
+			channel: withChannelKeys({ channel, keys: nextKeys }),
 		});
 	}
 
@@ -682,10 +684,7 @@ export function retimeKeyframe({
 		};
 
 		return normalizeScalarChannel({
-			channel: {
-				...channel,
-				keys: nextKeys,
-			},
+			channel: withChannelKeys({ channel, keys: nextKeys }),
 		});
 	}
 
@@ -710,6 +709,7 @@ export function retimeKeyframe({
 	});
 }
 
+/** Replaces a setting's keyframes. A formula on it stays: only setPathExpression takes that off. */
 export function setChannel({
 	animations,
 	propertyPath,
@@ -739,16 +739,71 @@ export function setBindingComponentChannel({
 	channel: AnimationChannel | undefined;
 }): ElementAnimations | undefined {
 	const nextAnimations = cloneAnimationsState({ animations });
+	const nextChannel = keepExpression({
+		current: getChannelFromData({ data: animations?.[propertyPath], componentKey }),
+		next: channel,
+	});
 	nextAnimations[propertyPath] = setChannelInData({
 		data: nextAnimations[propertyPath],
 		componentKey,
 		channel:
-			channel && hasChannelKeys({ channel })
-				? normalizeChannel({ channel })
+			nextChannel && hasChannelContent({ channel: nextChannel })
+				? normalizeChannel({ channel: nextChannel })
 				: undefined,
 	});
 	return toAnimation({
 		animations: nextAnimations,
+	});
+}
+
+function keepExpression({
+	current,
+	next,
+}: {
+	current: AnimationChannel | undefined;
+	next: AnimationChannel | undefined;
+}): AnimationChannel | undefined {
+	if (!hasExpression(current) || hasExpression(next)) {
+		return next;
+	}
+	if (!next) {
+		return withChannelKeys({ channel: current, keys: [] });
+	}
+	return isScalarChannel(next)
+		? withChannelKeys({
+				channel: { ...current, extrapolation: next.extrapolation },
+				keys: next.keys,
+			})
+		: next;
+}
+
+/** Puts a formula on a setting next to its keyframes, or takes it off when `expression` is empty. */
+export function setPathExpression({
+	animations,
+	propertyPath,
+	expression,
+	context,
+}: {
+	animations: ElementAnimations | undefined;
+	propertyPath: AnimationPath;
+	expression: string;
+	context?: ExpressionContext;
+}): ElementAnimations | undefined {
+	const current = getChannelFromData({
+		data: animations?.[propertyPath],
+		componentKey: "value",
+	});
+	const {
+		expression: _,
+		expressionContext: __,
+		...plain
+	}: ScalarAnimationChannel = current && isScalarChannel(current) ? current : { keys: [] };
+	const text = expression.trim();
+	return toAnimation({
+		animations: {
+			...animations,
+			[propertyPath]: text ? { ...plain, expression: text, expressionContext: context } : plain,
+		},
 	});
 }
 
@@ -895,11 +950,14 @@ export function clampAnimationsToDuration({
 		return undefined;
 	}
 
-	return splitAnimationsAtTime({
-		animations,
-		splitTime: duration,
-		shouldIncludeSplitBoundary: true,
-	}).leftAnimations;
+	return updateExpressionDurations({
+		animations: splitAnimationsAtTime({
+			animations,
+			splitTime: duration,
+			shouldIncludeSplitBoundary: true,
+		}).leftAnimations,
+		duration,
+	});
 }
 
 function lerpPoint({
@@ -1197,6 +1255,57 @@ function splitScalarChannelAtTime({
 	};
 }
 
+/**
+ * Both halves keep the formula. A half left without keyframes gets one with the
+ * value at the cut, so `value` doesn't fall back to the plain setting there.
+ */
+function splitExpressionChannelAtTime({
+	channel,
+	splitTime,
+	leftBoundaryId,
+	rightBoundaryId,
+}: {
+	channel: ExpressionChannel;
+	splitTime: MediaTime;
+	leftBoundaryId: string;
+	rightBoundaryId: string;
+}) {
+	const whole = { ...channel, keys: normalizeScalarChannel({ channel }).keys };
+	const { leftChannel, rightChannel } = splitScalarChannelAtTime({
+		channel: whole,
+		splitTime,
+		leftBoundaryId,
+		rightBoundaryId,
+		shouldIncludeSplitBoundary: true,
+	});
+	const boundaryKeys = ({ id, time }: { id: string; time: MediaTime }) =>
+		whole.keys.length > 0
+			? [
+					createScalarKey({
+						id,
+						time,
+						value: getKeyframedValueAtTime({
+							channel: whole,
+							time: splitTime,
+							fallbackValue: whole.keys[0].value,
+						}),
+					}),
+				]
+			: [];
+	return {
+		leftChannel: carryExpression({
+			channel: whole,
+			keys: leftChannel?.keys ?? boundaryKeys({ id: leftBoundaryId, time: splitTime }),
+			startsAt: ZERO_MEDIA_TIME,
+		}),
+		rightChannel: carryExpression({
+			channel: whole,
+			keys: rightChannel?.keys ?? boundaryKeys({ id: rightBoundaryId, time: ZERO_MEDIA_TIME }),
+			startsAt: splitTime,
+		}),
+	};
+}
+
 function splitChannelAtTime({
 	channel,
 	splitTime,
@@ -1210,6 +1319,14 @@ function splitChannelAtTime({
 	rightBoundaryId: string;
 	shouldIncludeSplitBoundary: boolean;
 }) {
+	if (hasExpression(channel)) {
+		return splitExpressionChannelAtTime({
+			channel,
+			splitTime,
+			leftBoundaryId,
+			rightBoundaryId,
+		});
+	}
 	return channel != null && !isScalarChannel(channel)
 		? splitDiscreteChannelAtTime({
 				channel,

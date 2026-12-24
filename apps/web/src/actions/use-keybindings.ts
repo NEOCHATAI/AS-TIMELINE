@@ -1,8 +1,19 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { invokeAction } from "@/actions";
 import { useEditor } from "@/editor/use-editor";
 import { useKeybindingsStore } from "@/actions/keybindings-store";
 import { isTypableDOMElement } from "@/utils/browser";
+
+const MOVING_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
+const MOVED_BY_KEYS = '[role="slider"], [role="tab"], [role="radio"], [role="combobox"]';
+
+/**
+ * A slider or a row of tabs that was reached with the Tab key keeps the arrows.
+ * After a click on one they go on moving the playhead, as people expect there.
+ */
+export function keepsKey({ key, element, isTabbing }: { key: string; element: Element | null; isTabbing: boolean }): boolean {
+	return isTabbing && MOVING_KEYS.has(key) && element !== null && element.matches(MOVED_BY_KEYS);
+}
 
 /**
  * a composable that hooks to the caller component's
@@ -19,10 +30,16 @@ export function useKeybindingsListener() {
 		isRecording,
 	} = useKeybindingsStore();
 
+	const isTabbing = useRef(false);
+
 	useEffect(() => {
+		const handlePointerDown = () => {
+			isTabbing.current = false;
+		};
 		const eventOptions: AddEventListenerOptions = { capture: true };
 		const handleKeyDown = (ev: KeyboardEvent) => {
 			const normalizedKey = (ev.key ?? "").toLowerCase();
+			if (normalizedKey === "tab") isTabbing.current = true;
 
 			if (overlayDepth > 0 || isLoadingProject || isRecording) {
 				return;
@@ -44,6 +61,7 @@ export function useKeybindingsListener() {
 			if (!boundAction) return;
 
 			if (isTextInput) return;
+			if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && keepsKey({ key: ev.key, element: activeElement, isTabbing: isTabbing.current })) return;
 			if (boundAction === "paste-copied") {
 				if (!editor.clipboard.hasEntry()) return;
 				ev.preventDefault();
@@ -72,9 +90,11 @@ export function useKeybindingsListener() {
 		};
 
 		document.addEventListener("keydown", handleKeyDown, eventOptions);
+		document.addEventListener("pointerdown", handlePointerDown, eventOptions);
 
 		return () => {
 			document.removeEventListener("keydown", handleKeyDown, eventOptions);
+			document.removeEventListener("pointerdown", handlePointerDown, eventOptions);
 		};
 	}, [
 		keybindings,

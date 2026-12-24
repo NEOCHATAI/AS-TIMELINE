@@ -1,6 +1,9 @@
 export const DEFAULT_RETIME_RATE = 1;
 export const MIN_RETIME_RATE = 0.01;
-export const MAX_RETIME_RATE = 5;
+export const MAX_RETIME_RATE = 20;
+/** Tighter for ramps: past these there is nothing to see or hear. */
+export const MIN_CURVE_RATE = 0.1;
+export const MAX_CURVE_RATE = 10;
 
 export function clampRetimeRate({ rate }: { rate: number }): number {
 	if (!Number.isFinite(rate) || rate <= 0) {

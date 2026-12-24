@@ -102,6 +102,14 @@ function buildElementParamDescriptor({
 	});
 }
 
+/** The settings of a shape, or of an effect that is a layer of its own. */
+function ownParams({ element }: { element: TimelineElement }): readonly ParamDefinition[] {
+	if (element.type === "graphic") return getGraphicDefinition({ definitionId: element.definitionId }).params;
+	if (element.type !== "effect") return [];
+	registerDefaultEffects();
+	return effectsRegistry.has(element.effectType) ? effectsRegistry.get(element.effectType).params : [];
+}
+
 function buildGraphicParamDescriptor({
 	element,
 	paramKey,
@@ -109,14 +117,7 @@ function buildGraphicParamDescriptor({
 	element: TimelineElement;
 	paramKey: string;
 }): AnimationPathDescriptor | null {
-	if (element.type !== "graphic") {
-		return null;
-	}
-
-	const definition = getGraphicDefinition({
-		definitionId: element.definitionId,
-	});
-	const param = definition.params.find((candidate) => candidate.key === paramKey);
+	const param = ownParams({ element }).find((candidate) => candidate.key === paramKey);
 	if (!param) {
 		return null;
 	}

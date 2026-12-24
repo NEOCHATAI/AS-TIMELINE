@@ -1,13 +1,13 @@
 import type { EditorCore } from "@/core";
 import type { RootNode } from "@/services/renderer/nodes/root-node";
-import type { ExportOptions, ExportResult } from "@/export";
+import { type ExportOptions, type ExportResult, isAudioOnly } from "@/export";
+import { exportSize } from "@/export/settings";
 import { CanvasRenderer } from "@/services/renderer/canvas-renderer";
-import { SceneExporter } from "@/services/renderer/scene-exporter";
+import { exportScene } from "@/services/renderer/scene-exporter";
 import { buildScene } from "@/services/renderer/scene-builder";
 import { createTimelineAudioBuffer } from "@/media/audio";
 import { formatTimecode } from "opencut-wasm";
 import { frameRateToFloat } from "@/fps/utils";
-import { downloadBlob } from "@/utils/browser";
 
 type SnapshotResult =
 	| { success: true; blob: Blob; filename: string }
@@ -37,16 +37,6 @@ export class RendererManager {
 
 	getRenderTree(): RootNode | null {
 		return this.renderTree;
-	}
-
-	async saveSnapshot(): Promise<{ success: boolean; error?: string }> {
-		const snapshot = await this.createSnapshot();
-		if (!snapshot.success) {
-			return snapshot;
-		}
-
-		downloadBlob({ blob: snapshot.blob, filename: snapshot.filename });
-		return { success: true };
 	}
 
 	async copySnapshot(): Promise<{ success: boolean; error?: string }> {
@@ -147,7 +137,7 @@ export class RendererManager {
 		onProgress?: ({ progress }: { progress: number }) => void;
 		onCancel?: () => boolean;
 	}): Promise<ExportResult> {
-		const { format, quality, fps, includeAudio } = options;
+		const { format, codec, quality, shortSide, fps, includeAudio, range, destination } = options;
 
 		try {
 			const tracks = this.editor.scenes.getActiveScene().tracks;
@@ -163,73 +153,40 @@ export class RendererManager {
 				return { success: false, error: "Project is empty" };
 			}
 
-			const exportFps = fps ?? activeProject.settings.fps;
-			const canvasSize = activeProject.settings.canvasSize;
+			const canvas = activeProject.settings.canvasSize;
+			const start = range?.start ?? 0;
+			const end = Math.min(range?.end ?? duration, duration);
+			const isCancelled = () => onCancel?.() ?? false;
 
-			let audioBuffer: AudioBuffer | null = null;
-			if (includeAudio) {
-				onProgress?.({ progress: 0.05 });
-				audioBuffer = await createTimelineAudioBuffer({
+			const audio =
+				includeAudio || isAudioOnly(format)
+					? await createTimelineAudioBuffer({ tracks, mediaAssets, duration, start, end })
+					: null;
+			if (isCancelled()) return { success: false, cancelled: true };
+
+			const finished = await exportScene({
+				canvas,
+				size: exportSize({ canvas, shortSide }),
+				fps: fps ?? activeProject.settings.fps,
+				format,
+				codec,
+				quality,
+				start,
+				end,
+				scene: buildScene({
 					tracks,
 					mediaAssets,
 					duration,
-				});
-			}
-
-			const scene = buildScene({
-				tracks,
-				mediaAssets,
-				duration,
-				canvasSize,
-				background: activeProject.settings.background,
+					canvasSize: canvas,
+					background: activeProject.settings.background,
+				}),
+				audio,
+				destination,
+				onProgress: (progress) => onProgress?.({ progress }),
+				isCancelled,
 			});
-
-			const exporter = new SceneExporter({
-				width: canvasSize.width,
-				height: canvasSize.height,
-				fps: exportFps,
-				format,
-				quality,
-				shouldIncludeAudio: !!includeAudio,
-				audioBuffer: audioBuffer || undefined,
-			});
-
-			exporter.on("progress", (progress) => {
-				const adjustedProgress = includeAudio
-					? 0.05 + progress * 0.95
-					: progress;
-				onProgress?.({ progress: adjustedProgress });
-			});
-
-			let cancelled = false;
-			const checkCancel = () => {
-				if (onCancel?.()) {
-					cancelled = true;
-					exporter.cancel();
-				}
-			};
-
-			const cancelInterval = setInterval(checkCancel, 100);
-
-			try {
-				const buffer = await exporter.export({ rootNode: scene });
-				clearInterval(cancelInterval);
-
-				if (cancelled) {
-					return { success: false, cancelled: true };
-				}
-
-				if (!buffer) {
-					return { success: false, error: "Export failed to produce buffer" };
-				}
-
-				return {
-					success: true,
-					buffer,
-				};
-			} finally {
-				clearInterval(cancelInterval);
-			}
+			if (!finished) return { success: false, cancelled: true };
+			return { success: true, buffer: finished.buffer ?? undefined };
 		} catch (error) {
 			console.error("Export failed:", error);
 			return {

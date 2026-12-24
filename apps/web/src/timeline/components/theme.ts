@@ -10,17 +10,27 @@ export const TIMELINE_TRACK_THEME: Record<
 	}
 > = {
 	video: { elementClassName: "transparent" },
-	text: { elementClassName: "bg-[#5DBAA0]" },
+	text: {
+		elementClassName:
+			"clip bg-[#c2457f]",
+	},
 	audio: {
-		elementClassName: "bg-[#8F5DBA]",
+		elementClassName:
+			"clip bg-[#1f7f63]",
 		waveformColor: TIMELINE_AUDIO_WAVEFORM_COLOR,
 	},
-	graphic: { elementClassName: "bg-[#BA5D7A]" },
-	effect: { elementClassName: "bg-[#5d93ba]" },
+	graphic: {
+		elementClassName:
+			"clip bg-[#bf6a1f]",
+	},
+	effect: {
+		elementClassName:
+			"clip bg-[#6a55cf]",
+	},
 } as const;
 
-export const SELECTED_TRACK_ROW_CLASS = "bg-accent/50";
-export const DEFAULT_TIMELINE_BOOKMARK_COLOR = "#009dff";
+export const SELECTED_TRACK_ROW_CLASS = "bg-accent/60";
+export const DEFAULT_TIMELINE_BOOKMARK_COLOR = "#ff9f0a";
 
 export function getTimelineElementClassName({
 	type,

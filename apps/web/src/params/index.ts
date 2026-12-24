@@ -223,6 +223,8 @@ export interface TextParamDefinition<TKey extends string = string>
 	type: "text";
 	default: string;
 	channels?: LeafChannelLayout<string>;
+	/** Shows a purpose-built editor instead of a text box. */
+	widget?: "curve" | "lut";
 }
 
 export interface FontParamDefinition<TKey extends string = string>

@@ -109,7 +109,7 @@ export function DraggableItem({
 							ratio={aspectRatio}
 							className={cn(
 								"bg-accent relative overflow-hidden",
-								isRounded && "rounded-sm",
+								isRounded && "rounded-[11px] shadow-[inset_0_0_0_0.5px_var(--border)]",
 								isDraggable && "[&::-webkit-drag-ghost]:opacity-0",
 							)}
 							draggable={isDraggable}
@@ -126,12 +126,12 @@ export function DraggableItem({
 						</AspectRatio>
 						{shouldShowLabel && (
 							<span
-								className="text-muted-foreground w-full truncate text-left text-[0.7rem]"
+								className="text-muted-foreground group-hover:text-foreground w-full truncate px-0.5 text-left text-[0.7rem]"
 								title={name}
 							>
 								<span className="sr-only">{name}</span>
 								<span aria-hidden="true">
-									{name.length > 8
+									{name.length > 19
 										? `${name.slice(0, 16)}...${name.slice(-3)}`
 										: name}
 								</span>
@@ -212,7 +212,7 @@ function PlusButton({
 		<Button
 			size="icon"
 			className={cn(
-				"bg-background hover:bg-background text-foreground absolute right-2 bottom-2 size-5",
+				"absolute right-1.5 bottom-1.5 size-6",
 				className,
 			)}
 			onClick={(e) => {

@@ -267,6 +267,14 @@ export const splitMaskDefinition: MaskDefinition<"split"> = {
 		},
 	],
 	renderer: {
+		grow({ resolvedParams, by, width, height }) {
+			const angleRad = (resolvedParams.rotation * Math.PI) / 180;
+			return {
+				...resolvedParams,
+				centerX: resolvedParams.centerX - (Math.cos(angleRad) * by) / width,
+				centerY: resolvedParams.centerY - (Math.sin(angleRad) * by) / height,
+			};
+		},
 		body: {
 			kind: "drawWithFeather",
 			drawWithFeather({ resolvedParams, ctx, width, height, feather }) {

@@ -2,6 +2,8 @@ import type {
 	MouseEvent as ReactMouseEvent,
 	PointerEvent as ReactPointerEvent,
 } from "react";
+import { leadersOf } from "@/compositing/plan-parent";
+import { ownDistance } from "@/compositing/pose";
 import type { MediaAsset } from "@/media/types";
 import {
 	getVisibleElementsWithBounds,
@@ -20,7 +22,9 @@ import {
 import type { TCanvasSize } from "@/project/types";
 import type { ParamValues } from "@/params";
 import { buildTransformFromParams, type Transform } from "@/rendering";
+import { type Matrix, transformPoint } from "@/text/animation/matrix";
 import { isVisualElement } from "@/timeline/element-utils";
+import { dragInSpace, type Standing } from "@/space/standing-bounds";
 import type {
 	ElementRef,
 	SceneTracks,
@@ -53,7 +57,14 @@ interface DragElementSnapshot {
 	readonly elementId: string;
 	readonly initialTransform: Transform;
 	readonly initialParams: ParamValues;
+	/** Set for a clip that stands in space. */
+	readonly standing?: Standing;
+	/** Set for a clip that moves with another one. */
+	readonly carriedBy?: Matrix;
 }
+
+/** A distance on the canvas, as the clip's own settings count it. */
+const ownDelta = ({ carriedBy }: DragElementSnapshot, { x, y }: Point): Point => (carriedBy ? ownDistance({ by: carriedBy, x, y }) : { x, y });
 
 interface DraggingGesture extends CapturedPointerState {
 	readonly kind: "dragging";
@@ -206,7 +217,9 @@ function movedPastDragThreshold({
 
 function toDragElementSnapshots({
 	elementsWithTracks,
+	visible,
 }: {
+	visible: readonly ElementWithBounds[];
 	elementsWithTracks: Array<{ track: TimelineTrack; element: TimelineElement }>;
 }): DragElementSnapshot[] {
 	const isVisualTrackedElement = (value: {
@@ -217,12 +230,17 @@ function toDragElementSnapshots({
 
 	return elementsWithTracks
 		.filter(isVisualTrackedElement)
-		.map(({ track, element }) => ({
-			trackId: track.id,
-			elementId: element.id,
-			initialTransform: buildTransformFromParams({ params: element.params }),
-			initialParams: element.params,
-		}));
+		.map(({ track, element }) => {
+			const shown = visible.find(({ elementId }) => elementId === element.id);
+			return {
+				trackId: track.id,
+				elementId: element.id,
+				initialTransform: buildTransformFromParams({ params: element.params }),
+				initialParams: element.params,
+				standing: shown?.standing,
+				carriedBy: shown?.carriedBy,
+			};
+		});
 }
 
 export class PreviewInteractionController {
@@ -488,11 +506,14 @@ export class PreviewInteractionController {
 			selectedElements: pending.selectedElements,
 			dragTarget,
 		});
+		const visible = this.getVisibleElementsWithBounds();
 		const draggableElements = toDragElementSnapshots({
 			elementsWithTracks: this.deps.timeline.getElementsWithTracks({
-				elements: dragSelection,
+				elements: leadersOf({ tracks: this.deps.scene.getTracks(), clips: dragSelection }),
 			}),
+			visible,
 		});
+		const { bounds } = visible.find(({ elementId }) => elementId === draggableElements[0]?.elementId) ?? dragTarget;
 
 		if (draggableElements.length === 0) {
 			this.gesture = IDLE_GESTURE;
@@ -516,9 +537,9 @@ export class PreviewInteractionController {
 			pointerId: pending.pointerId,
 			captureTarget: pending.captureTarget,
 			bounds: {
-				width: dragTarget.bounds.width,
-				height: dragTarget.bounds.height,
-				rotation: dragTarget.bounds.rotation,
+				width: bounds.width,
+				height: bounds.height,
+				rotation: bounds.rotation,
 			},
 			elements: draggableElements,
 		};
@@ -538,10 +559,31 @@ export class PreviewInteractionController {
 		const deltaX = currentPos.x - drag.origin.x;
 		const deltaY = currentPos.y - drag.origin.y;
 
-		const proposedPosition = {
-			x: firstElement.initialTransform.position.x + deltaX,
-			y: firstElement.initialTransform.position.y + deltaY,
-		};
+		if (drag.elements.some(({ standing }) => standing)) {
+			this.deps.preview.onSnapLinesChange?.([]);
+			this.deps.timeline.previewElements(
+				drag.elements.map((element) => {
+					const { trackId, elementId, initialTransform, initialParams, standing } = element;
+					const moved = ownDelta(element, standing ? dragInSpace({ standing, from: drag.origin, to: currentPos }) : { x: deltaX, y: deltaY });
+					return {
+						trackId,
+						elementId,
+						updates: {
+							params: {
+								...initialParams,
+								"transform.positionX": initialTransform.position.x + moved.x,
+								"transform.positionY": initialTransform.position.y + moved.y,
+							},
+						},
+					};
+				}),
+			);
+			return;
+		}
+
+		const { carriedBy, initialTransform: first } = firstElement;
+		const start = carriedBy ? transformPoint({ matrix: carriedBy, ...first.position }) : first.position;
+		const proposedPosition = { x: start.x + deltaX, y: start.y + deltaY };
 
 		const shouldSnap = !this.deps.input.isShiftHeld();
 		const snapThreshold = this.deps.viewport.screenPixelsToLogicalThreshold({
@@ -562,23 +604,24 @@ export class PreviewInteractionController {
 
 		this.deps.preview.onSnapLinesChange?.(activeLines);
 
-		const deltaSnappedX =
-			snappedPosition.x - firstElement.initialTransform.position.x;
-		const deltaSnappedY =
-			snappedPosition.y - firstElement.initialTransform.position.y;
+		const snappedDelta = { x: snappedPosition.x - start.x, y: snappedPosition.y - start.y };
 
 		this.deps.timeline.previewElements(
-			drag.elements.map(({ trackId, elementId, initialTransform, initialParams }) => ({
-				trackId,
-				elementId,
-				updates: {
-					params: {
-						...initialParams,
-						"transform.positionX": initialTransform.position.x + deltaSnappedX,
-						"transform.positionY": initialTransform.position.y + deltaSnappedY,
+			drag.elements.map((element) => {
+				const { trackId, elementId, initialTransform, initialParams } = element;
+				const moved = ownDelta(element, snappedDelta);
+				return {
+					trackId,
+					elementId,
+					updates: {
+						params: {
+							...initialParams,
+							"transform.positionX": initialTransform.position.x + moved.x,
+							"transform.positionY": initialTransform.position.y + moved.y,
+						},
 					},
-				},
-			})),
+				};
+			}),
 		);
 	}
 }

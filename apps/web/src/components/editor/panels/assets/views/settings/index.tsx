@@ -18,6 +18,7 @@ import {
 	SectionHeader,
 	SectionTitle,
 } from "@/components/section";
+import { ProxySettings } from "@/proxies/components/proxy-settings";
 import { BackgroundContent } from "./background";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -102,7 +103,11 @@ export function SettingsView() {
 	const activeProject = useEditor((e) => e.project.getActive());
 	const { canvasPresets } = useEditorStore();
 	const currentCanvasSize = activeProject.settings.canvasSize;
-	const canvasSizeMode = activeProject.settings.canvasSizeMode ?? "preset";
+	// A custom size that happens to be a standard one shows as the standard one.
+	const isStandardSize = canvasPresets.some((preset) =>
+		areCanvasSizesEqual({ left: preset, right: activeProject.settings.canvasSize }),
+	);
+	const canvasSizeMode = isStandardSize ? "preset" : (activeProject.settings.canvasSizeMode ?? "preset");
 	const lastCustomCanvasSize =
 		activeProject.settings.lastCustomCanvasSize ?? null;
 
@@ -222,7 +227,7 @@ export function SettingsView() {
 					}}
 				>
 					<TabsList>
-						<TabsTrigger value="project-info">Project info</TabsTrigger>
+						<TabsTrigger value="project-info">Project</TabsTrigger>
 						<TabsTrigger value="background">Background</TabsTrigger>
 					</TabsList>
 				</Tabs>
@@ -261,6 +266,7 @@ export function SettingsView() {
 							</Select>
 						</SectionHeader>
 					</Section>
+					<ProxySettings />
 					<Section
 						showTopBorder={false}
 						collapsible

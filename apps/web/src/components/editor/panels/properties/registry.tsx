@@ -12,7 +12,8 @@ import type {
 	AudioElement,
 	TimelineElement,
 } from "@/timeline";
-import type { MediaAsset } from "@/media/types";
+import type { MediaAsset, NestedTimeline } from "@/media/types";
+import { AnglesTab } from "@/nested/components/angles-tab";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
 	TextFontIcon,
@@ -21,24 +22,44 @@ import {
 	MusicNote03Icon,
 	MagicWand05Icon,
 	DashboardSpeed02Icon,
+	Motion01Icon,
+	Target02Icon,
+	Camera02Icon,
+	UserRemove01Icon,
+	Layers01Icon,
 } from "@hugeicons/core-free-icons";
 import { ElementParamsTab } from "./components/element-params-tab";
 import { ClipEffectsTab, StandaloneEffectTab } from "@/effects/components/effects-tab";
 import { MasksTab } from "@/masks/components/masks-tab";
 import { SpeedTab } from "@/speed/components/speed-tab";
+import { TrackTab } from "@/follow/components/track-tab";
+import { CutoutTab } from "@/cutout/components/cutout-tab";
+import { CombineTab } from "@/compositing/components/combine-tab";
+import { MotionBlurSection } from "@/compositing/components/motion-blur-section";
+import { isController } from "@/compositing/controller";
 import { GraphicTab } from "@/graphics/components/graphic-tab";
 import { OcShapesIcon } from "@/components/icons";
+import { ClipAudioTab } from "@/audio-fx/components/clip-audio-tab";
+import { MotionTab, TextAnimationTab } from "@/motion/components/motion-tab";
+import {
+	TEXT_FILL_PARAM_KEYS,
+	TEXT_SHADOW_PARAM_KEYS,
+	TEXT_STROKE_PARAM_KEYS,
+} from "@/text/style-params";
+import { SPACE_PARAM_KEYS } from "@/space/clip-params";
+import { CameraPrompt } from "@/space/components/camera-prompt";
+import { GroupedParams, type ParamGroup } from "./components/grouped-params";
 
-const TRANSFORM_PARAM_KEYS = [
+const FLAT_PARAM_KEYS = [
 	"transform.positionX",
 	"transform.positionY",
 	"transform.scaleX",
 	"transform.scaleY",
 	"transform.rotate",
-] as const;
+];
+const TRANSFORM_PARAM_KEYS = [...FLAT_PARAM_KEYS, ...SPACE_PARAM_KEYS];
 
 const BLENDING_PARAM_KEYS = ["opacity", "blendMode"] as const;
-const AUDIO_PARAM_KEYS = ["volume", "muted"] as const;
 const TEXT_PARAM_KEYS = [
 	"content",
 	"fontFamily",
@@ -50,14 +71,29 @@ const TEXT_PARAM_KEYS = [
 	"textDecoration",
 	"letterSpacing",
 	"lineHeight",
-	"background.enabled",
-	"background.color",
-	"background.cornerRadius",
-	"background.paddingX",
-	"background.paddingY",
-	"background.offsetX",
-	"background.offsetY",
+	"allCaps",
 ] as const;
+
+const TEXT_GROUPS: readonly ParamGroup[] = [
+	{ id: "fill", label: "Fill", keys: TEXT_FILL_PARAM_KEYS },
+	{ id: "stroke", label: "Outline", keys: TEXT_STROKE_PARAM_KEYS },
+	{ id: "shadow", label: "Shadow and glow", keys: TEXT_SHADOW_PARAM_KEYS },
+	{
+		id: "background",
+		label: "Background",
+		keys: [
+			"background.enabled",
+			"background.mode",
+			"background.color",
+			"background.cornerRadius",
+			"background.paddingX",
+			"background.paddingY",
+			"background.offsetX",
+			"background.offsetY",
+		],
+	},
+	{ id: "layout", label: "Box and curve", keys: ["textBox.width", "verticalAlign", "curve"] },
+];
 
 export type TabContentProps = {
 	trackId: string;
@@ -85,12 +121,15 @@ function buildTransformTab({
 		label: "Transform",
 		icon: <HugeiconsIcon icon={ArrowExpandIcon} size={16} />,
 		content: ({ trackId }) => (
-			<ElementParamsTab
-				element={element}
-				trackId={trackId}
-				paramKeys={TRANSFORM_PARAM_KEYS}
-				sectionKey="transform"
-			/>
+			<>
+				<ElementParamsTab
+					element={element}
+					trackId={trackId}
+					paramKeys={isController(element) ? FLAT_PARAM_KEYS : TRANSFORM_PARAM_KEYS}
+					sectionKey="transform"
+				/>
+				<CameraPrompt element={element} />
+			</>
 		),
 	};
 }
@@ -115,6 +154,15 @@ function buildBlendingTab({
 	};
 }
 
+function buildCombineTab({ element }: { element: VisualElement }): PropertiesTabDef {
+	return {
+		id: "combine",
+		label: "Combine",
+		icon: <HugeiconsIcon icon={Layers01Icon} size={16} />,
+		content: ({ trackId }) => <CombineTab element={element} trackId={trackId} />,
+	};
+}
+
 function buildAudioTab({
 	element,
 }: {
@@ -125,12 +173,7 @@ function buildAudioTab({
 		label: "Audio",
 		icon: <HugeiconsIcon icon={MusicNote03Icon} size={16} />,
 		content: ({ trackId }) => (
-			<ElementParamsTab
-				element={element}
-				trackId={trackId}
-				paramKeys={AUDIO_PARAM_KEYS}
-				sectionKey="audio"
-			/>
+			<ClipAudioTab element={element} trackId={trackId} />
 		),
 	};
 }
@@ -145,6 +188,33 @@ function buildSpeedTab({
 		label: "Speed",
 		icon: <HugeiconsIcon icon={DashboardSpeed02Icon} size={16} />,
 		content: ({ trackId }) => <SpeedTab element={element} trackId={trackId} />,
+	};
+}
+
+function buildTrackTab({ element }: { element: VideoElement }): PropertiesTabDef {
+	return {
+		id: "track",
+		label: "Track",
+		icon: <HugeiconsIcon icon={Target02Icon} size={16} />,
+		content: ({ trackId }) => <TrackTab element={element} trackId={trackId} />,
+	};
+}
+
+function buildCutoutTab({ element }: { element: VideoElement | ImageElement }): PropertiesTabDef {
+	return {
+		id: "cutout",
+		label: "Cut out",
+		icon: <HugeiconsIcon icon={UserRemove01Icon} size={16} />,
+		content: ({ trackId }) => <CutoutTab element={element} trackId={trackId} />,
+	};
+}
+
+function buildAnglesTab({ element, nested }: { element: VideoElement; nested: NestedTimeline }): PropertiesTabDef {
+	return {
+		id: "angles",
+		label: "Cameras",
+		icon: <HugeiconsIcon icon={Camera02Icon} size={16} />,
+		content: ({ trackId }) => <AnglesTab element={element} trackId={trackId} nested={nested} />,
 	};
 }
 
@@ -182,12 +252,35 @@ function buildTextTab({ element }: { element: TextElement }): PropertiesTabDef {
 		label: "Text",
 		icon: <HugeiconsIcon icon={TextFontIcon} size={16} />,
 		content: ({ trackId }) => (
-			<ElementParamsTab
+			<GroupedParams
 				element={element}
 				trackId={trackId}
-				paramKeys={TEXT_PARAM_KEYS}
+				main={TEXT_PARAM_KEYS}
+				groups={TEXT_GROUPS}
 				sectionKey="text"
 			/>
+		),
+	};
+}
+
+function buildMotionTab({
+	element,
+}: {
+	element: VisualElement;
+}): PropertiesTabDef {
+	return {
+		id: "motion",
+		label: "Animate",
+		icon: <HugeiconsIcon icon={Motion01Icon} size={16} />,
+		content: ({ trackId }) => (
+			<>
+				{element.type === "text" ? (
+					<TextAnimationTab element={element} trackId={trackId} />
+				) : (
+					<MotionTab element={element} trackId={trackId} />
+				)}
+				{!isController(element) && <MotionBlurSection element={element} />}
+			</>
 		),
 	};
 }
@@ -229,8 +322,11 @@ function getTextConfig({
 		defaultTab: "text",
 		tabs: [
 			buildTextTab({ element }),
+			buildMotionTab({ element }),
 			buildTransformTab({ element }),
 			buildBlendingTab({ element }),
+			buildCombineTab({ element }),
+			buildClipEffectsTab({ element }),
 		],
 	};
 }
@@ -243,13 +339,18 @@ function getVideoConfig({
 	mediaAsset: MediaAsset | undefined;
 }): ElementPropertiesConfig {
 	const showAudioTab = mediaAsset?.hasAudio !== false;
+	const { nested } = mediaAsset ?? {};
 	return {
-		defaultTab: "transform",
+		defaultTab: nested?.isMulticam ? "angles" : "transform",
 		tabs: [
+			...(nested?.isMulticam ? [buildAnglesTab({ element, nested })] : []),
 			buildTransformTab({ element }),
 			...(showAudioTab ? [buildAudioTab({ element })] : []),
 			buildSpeedTab({ element }),
+			...(nested ? [] : [buildTrackTab({ element }), buildCutoutTab({ element })]),
+			buildMotionTab({ element }),
 			buildBlendingTab({ element }),
+			buildCombineTab({ element }),
 			buildMasksTab({ element }),
 			buildClipEffectsTab({ element }),
 		],
@@ -265,7 +366,10 @@ function getImageConfig({
 		defaultTab: "transform",
 		tabs: [
 			buildTransformTab({ element }),
+			buildCutoutTab({ element }),
+			buildMotionTab({ element }),
 			buildBlendingTab({ element }),
+			buildCombineTab({ element }),
 			buildMasksTab({ element }),
 			buildClipEffectsTab({ element }),
 		],
@@ -281,7 +385,9 @@ function getStickerConfig({
 		defaultTab: "transform",
 		tabs: [
 			buildTransformTab({ element }),
+			buildMotionTab({ element }),
 			buildBlendingTab({ element }),
+			buildCombineTab({ element }),
 			buildClipEffectsTab({ element }),
 		],
 	};
@@ -292,12 +398,17 @@ function getGraphicConfig({
 }: {
 	element: GraphicElement;
 }): ElementPropertiesConfig {
+	if (isController(element)) {
+		return { defaultTab: "transform", tabs: [buildTransformTab({ element }), buildMotionTab({ element }), buildCombineTab({ element })] };
+	}
 	return {
 		defaultTab: "graphic",
 		tabs: [
 			buildGraphicTab({ element }),
+			buildMotionTab({ element }),
 			buildTransformTab({ element }),
 			buildBlendingTab({ element }),
+			buildCombineTab({ element }),
 			buildMasksTab({ element }),
 			buildClipEffectsTab({ element }),
 		],

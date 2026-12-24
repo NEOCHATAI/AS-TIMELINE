@@ -76,6 +76,7 @@ export function applyAlignedStroke({
 		if (!strokeCtx) {
 			return;
 		}
+		strokeCtx.setTransform(ctx.getTransform());
 
 		applyStroke({
 			ctx: strokeCtx,
@@ -89,7 +90,10 @@ export function applyAlignedStroke({
 		strokeCtx.globalCompositeOperation = "destination-out";
 		strokeCtx.fill(path);
 
+		ctx.save();
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
 		ctx.drawImage(strokeCanvas, 0, 0);
+		ctx.restore();
 		return;
 	}
 

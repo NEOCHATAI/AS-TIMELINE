@@ -7,6 +7,8 @@ import type { KeyboardEvent, MouseEvent } from "react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import type { EditorCore } from "@/core";
+import { ExchangeHost } from "@/interchange/components/exchange-host";
+import { useExchangeStore } from "@/interchange/exchange-store";
 import { MigrationDialog } from "@/project/components/migration-dialog";
 import { StoragePersistenceDialog } from "@/services/storage/components/storage-persistence-dialog";
 import { Button } from "@/components/ui/button";
@@ -16,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useEditor } from "@/editor/use-editor";
 import { useProjectsStore } from "./store";
+import { editorHref } from "@/editor/routes";
 import type {
 	TProjectMetadata,
 	TProjectSortKey,
@@ -27,7 +30,6 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import {
 	Breadcrumb,
 	BreadcrumbItem,
-	BreadcrumbLink,
 	BreadcrumbList,
 	BreadcrumbPage,
 	BreadcrumbSeparator,
@@ -66,7 +68,6 @@ import { DeleteProjectDialog } from "@/project/components/delete-project-dialog"
 import { ProjectInfoDialog } from "@/project/components/project-info-dialog";
 import { RenameProjectDialog } from "@/project/components/rename-project-dialog";
 import { cn } from "@/utils/ui";
-import { ChangelogNotification } from "@/changelog/components/changelog-notification";
 const formatProjectDuration = ({
 	duration,
 }: {
@@ -104,10 +105,10 @@ export default function ProjectsPage() {
 	}, [editor.project]);
 
 	return (
-		<div className="bg-background min-h-screen">
+		<div className="min-h-screen pt-2">
 			<MigrationDialog />
+			<ExchangeHost />
 			<StoragePersistenceDialog />
-			<ChangelogNotification />
 			<ProjectsHeader />
 			<ProjectsToolbar projectIds={projectsToDisplay.map((p) => p.id)} />
 			<main className="mx-auto px-4 pt-2 pb-6 flex flex-col gap-4">
@@ -141,17 +142,14 @@ function ProjectsHeader() {
 	const { viewMode, isHydrated, setViewMode } = useProjectsStore();
 
 	return (
-		<header className="sticky top-0 z-20 px-8 bg-background flex flex-col gap-2">
-			<div className="flex items-center justify-between h-16 pt-2">
+		<header className="titlebar sticky top-0 z-20 flex flex-col gap-2 px-6!">
+			<div className="flex items-center justify-between h-16">
 				<div className="flex items-center gap-5">
 					<Breadcrumb>
 						<BreadcrumbList>
 							<BreadcrumbItem>
-								<BreadcrumbLink asChild>
-									<Link href="/" className="text-sm sm:text-base">
-										Home
-									</Link>
-								</BreadcrumbLink>
+								<Image src="/brand/icon-64.png" alt="" width={64} height={64} className="size-9" />
+								<span className="px-1 text-[1.02rem] font-bold tracking-tight">AS: TIMELINE</span>
 							</BreadcrumbItem>
 							<BreadcrumbSeparator />
 							<BreadcrumbItem>
@@ -162,15 +160,15 @@ function ProjectsHeader() {
 						</BreadcrumbList>
 					</Breadcrumb>
 
-					<div className="hidden md:flex items-center rounded-md border p-1 px-1.5 h-10">
+					<div className="bg-accent hidden h-8 items-center gap-0.5 rounded-full p-0.5 md:flex">
 						{VIEW_MODE_OPTIONS.map(({ mode, icon, label }) => (
 							<Button
 								key={mode}
 								variant="ghost"
 								size="icon"
 								className={cn(
-									"rounded-sm hover:bg-background",
-									isHydrated && viewMode === mode && "!bg-accent",
+									"hover:bg-transparent",
+									isHydrated && viewMode === mode && "bg-(--thumb-fill)! shadow-(--thumb-rim)",
 								)}
 								onClick={() => setViewMode({ viewMode: mode })}
 								aria-label={label}
@@ -184,6 +182,7 @@ function ProjectsHeader() {
 
 				<div className="flex items-center gap-3 md:gap-4">
 					<SearchBar className="hidden md:block" />
+					<BringInButton />
 					<NewProjectButton />
 				</div>
 			</div>
@@ -226,7 +225,7 @@ function ProjectsToolbar({ projectIds }: { projectIds: string[] }) {
 	};
 
 	return (
-		<div className="sticky top-16 z-10 flex items-center justify-between px-6 h-14 pt-2 bg-background">
+		<div className="mx-6 mb-1 flex h-11 items-center justify-between">
 			<div className="flex items-center gap-2">
 				<Label
 					className="flex items-center gap-3 cursor-pointer px-2"
@@ -334,8 +333,8 @@ function SearchBar({
 						placeholder="Search..."
 						value={searchQuery}
 						onChange={(event) => setSearchQuery({ query: event.target.value })}
-						size="lg"
-						className="pl-9"
+						size="default"
+						className="w-60 rounded-full pl-9"
 					/>
 				</div>
 			)}
@@ -512,17 +511,25 @@ function NewProjectButton() {
 		const projectId = await editor.project.createNewProject({
 			name: "New project",
 		});
-		router.push(`/editor/${projectId}`);
+		router.push(editorHref(projectId));
 	};
 
 	return (
-		<Button
-			size="lg"
-			className="flex px-5 md:px-6"
+		<button
+			type="button"
+			className="primary-fill press inline-flex h-9 cursor-pointer items-center rounded-full px-5 text-sm font-semibold"
 			onClick={handleCreateProject}
 		>
-			<span className="text-sm font-medium hidden md:block">New project</span>
-			<span className="text-sm font-medium block md:hidden">New</span>
+			New project
+		</button>
+	);
+}
+
+function BringInButton() {
+	const show = useExchangeStore((state) => state.show);
+	return (
+		<Button variant="outline" className="h-9 rounded-full px-4" onClick={() => show({ mode: "import" })}>
+			Open a file
 		</Button>
 	);
 }
@@ -578,8 +585,8 @@ function ProjectItem({
 	};
 
 	const gridContent = (
-		<Card className="bg-background overflow-hidden border-none p-0">
-			<div className="bg-muted relative aspect-video">
+		<Card className="panel project-card overflow-hidden border-0 p-2">
+			<div className="bg-muted relative aspect-video overflow-hidden rounded-[13px]">
 				<div className="absolute inset-0">
 					{project.thumbnail ? (
 						<Image
@@ -596,13 +603,13 @@ function ProjectItem({
 				</div>
 
 				{durationLabel && (
-					<div className="absolute bottom-2 right-2 bg-black/60 text-white text-xs font-semibold px-2 py-1 rounded-sm">
+					<div className="tabular absolute right-2 bottom-2 rounded-full bg-black/55 px-2 py-0.5 text-xs font-semibold text-white">
 						{durationLabel}
 					</div>
 				)}
 			</div>
 
-			<CardContent className="flex flex-col gap-2 px-0 pt-4">
+			<CardContent className="flex flex-col gap-2 px-1 pt-3 pb-1">
 				<h3 className="group-hover:text-foreground/90 line-clamp-2 text-sm leading-snug font-medium">
 					{project.name}
 				</h3>
@@ -664,7 +671,7 @@ function ProjectItem({
 				className="size-5 shrink-0"
 			/>
 
-			<Link href={`/editor/${project.id}`} className="flex-1 min-w-0">
+			<Link href={editorHref(project.id)} className="flex-1 min-w-0">
 				{listRowContent}
 			</Link>
 
@@ -689,7 +696,7 @@ function ProjectItem({
 					<div className="group relative">
 						{isGridView ? (
 							<>
-								<Link href={`/editor/${project.id}`} className="block">
+								<Link href={editorHref(project.id)} className="block">
 									{gridContent}
 								</Link>
 
@@ -958,7 +965,7 @@ function EmptyState() {
 			const projectId = await editor.project.createNewProject({
 				name: "New project",
 			});
-			router.push(`/editor/${projectId}`);
+			router.push(editorHref(projectId));
 		} catch (error) {
 			toast.error("Failed to create project", {
 				description:

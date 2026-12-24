@@ -7,6 +7,9 @@ export const ANIMATION_PROPERTY_PATHS = [
 	"transform.scaleX",
 	"transform.scaleY",
 	"transform.rotate",
+	"transform.rotateX",
+	"transform.rotateY",
+	"transform.positionZ",
 	"opacity",
 	"volume",
 	"color",
@@ -82,12 +85,34 @@ export type Keyframe<TValue extends ParamValue = ParamValue> =
 			? DiscreteAnimationKey
 			: never;
 
+/** What a formula needs to know that the setting alone doesn't tell. */
+export interface ExpressionContext {
+	/** Ticks the formula's clock is ahead of the clip's start. A cut sets it, so motion carries on across. */
+	offset?: MediaTime;
+	/** What the formula's clock says, in ticks, when the clip ends. */
+	duration?: MediaTime;
+	/** Frames per second of the project. */
+	fps?: number;
+	/** The setting's own limits. */
+	min?: number;
+	max?: number;
+	/**
+	 * The keyframes from before a cut took some away, timed on the formula's
+	 * clock. Never shown. Gone once the clip's own keyframes are edited.
+	 */
+	keys?: ScalarAnimationKey[];
+}
+
 export interface ScalarChannel {
+	/** Can be empty when there is a formula. */
 	keys: ScalarAnimationKey[];
 	extrapolation?: {
 		before: ChannelExtrapolationMode;
 		after: ChannelExtrapolationMode;
 	};
+	/** A formula worked out on every frame. `value` in it is what the keyframes, or else the plain setting, give. */
+	expression?: string;
+	expressionContext?: ExpressionContext;
 }
 
 export interface DiscreteChannel {

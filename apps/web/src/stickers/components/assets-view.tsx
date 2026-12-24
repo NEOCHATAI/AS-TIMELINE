@@ -387,7 +387,8 @@ function StickerItem({
 	};
 
 	const preview = (
-		<div className="flex size-full items-center justify-center p-3">
+		// Shapes start out white, so they sit on the same slate as the title previews.
+		<div className={cn("flex size-full items-center justify-center p-3", shapePreset && "rounded-[inherit] bg-[linear-gradient(160deg,#46536a,#232b3b)]")}>
 			{hasImageError ? (
 				<span className="text-muted-foreground text-center text-xs break-all">
 					{displayName}

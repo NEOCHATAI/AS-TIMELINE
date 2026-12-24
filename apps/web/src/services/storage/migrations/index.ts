@@ -30,6 +30,8 @@ import { V27toV28Migration } from "./v27-to-v28";
 import { V28toV29Migration } from "./v28-to-v29";
 import { V29toV30Migration } from "./v29-to-v30";
 import { V30toV31Migration } from "./v30-to-v31";
+import { type ProjectRecord, runMigrations } from "./run-migrations";
+import type { SerializedProject } from "../types";
 export { runStorageMigrations } from "./runner";
 export type { MigrationProgress } from "./runner";
 
@@ -68,3 +70,8 @@ export const migrations = [
 	new V29toV30Migration(),
 	new V30toV31Migration(),
 ];
+
+/** Brings one stored project, such as an old version of it, to today's form. */
+export async function migrateRecord({ projectId, record }: { projectId: string; record: ProjectRecord }): Promise<SerializedProject> {
+	return (await runMigrations({ migrations, projectId, project: record })) as unknown as SerializedProject;
+}

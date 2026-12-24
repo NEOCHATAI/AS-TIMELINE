@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.10">
+	<resources>
+		<format id="r1" frameDuration="1001/30000s" width="1920" height="1080" colorSpace="1-1-1 (Rec. 709)"/>
+		<format id="r2" name="FFVideoFormatRateUndefined" width="800" height="600" colorSpace="1-1-1 (Rec. 709)"/>
+		<asset id="r3" name="logo" start="0s" duration="0s" hasVideo="1" format="r2">
+			<media-rep kind="original-media" src="file:///Users/mia/Art/logo.png"/>
+		</asset>
+		<asset id="r4" name="beach day 01" start="0s" duration="1001/60s" hasVideo="1" format="r1" hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000">
+			<media-rep kind="original-media" src="file:///D:/Footage/Mia's%20trip/beach%20day%2001.mp4"/>
+		</asset>
+		<effect id="r5" name="Basic Title" uid=".../Titles.localized/Bumper:Opener.localized/Basic Title.localized/Basic Title.moti"/>
+		<asset id="r6" name="song" start="0s" duration="1001/30s" hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000">
+			<media-rep kind="original-media" src="file:///Users/mia/Music/song.wav"/>
+		</asset>
+		<effect id="r7" name="Cross Dissolve" uid="FxPlug:4731E73A-8DAC-4113-9A30-AE85B1761265"/>
+		<effect id="r8" name="Audio Crossfade" uid="FFAudioTransition"/>
+		<format id="r9" frameDuration="1001/30000s" width="3840" height="2160" colorSpace="1-1-1 (Rec. 709)"/>
+		<asset id="r10" name="häfen #2 50%" start="0s" duration="1001/50s" hasVideo="1" format="r9" hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000">
+			<media-rep kind="original-media" src="file:///D:/Footage/h%C3%A4fen%20%232%2050%25.mov"/>
+		</asset>
+	</resources>
+	<library>
+		<event name="Tom &amp; Jerry &lt;cut 2&gt;">
+			<project name="Tom &amp; Jerry &lt;cut 2&gt;">
+				<sequence format="r1" duration="370370/30000s" tcStart="0s" tcFormat="DF" audioLayout="stereo" audioRate="48k">
+					<spine>
+						<asset-clip ref="r4" offset="0s" name="Opening" start="1001/1250s" duration="110110/30000s" audioRole="dialogue" tcFormat="NDF">
+							<adjust-volume amount="-6dB"/>
+							<video ref="r3" lane="1" offset="9009/5000s" name="Logo" start="3600s" duration="60060/30000s">
+								<adjust-transform position="44.4444 25" scale="0.25 0.25" rotation="-15"/>
+								<adjust-blend amount="0.5"/>
+							</video>
+							<title ref="r5" lane="2" offset="17017/15000s" name="Caption 1" start="3600s" duration="48048/30000s">
+								<text>
+									<text-style ref="ts1">Hello &amp; welcome
+to the harbour</text-style>
+								</text>
+								<text-style-def id="ts1">
+									<text-style font="Arial" fontSize="60" fontColor="1 0.5333 0 1" bold="1" alignment="center"/>
+								</text-style-def>
+								<adjust-transform position="0 -27.7778" scale="1 1"/>
+							</title>
+							<asset-clip ref="r6" lane="-1" offset="13013/10000s" name="Song" start="3003/1000s" duration="300300/30000s" audioRole="dialogue" tcFormat="NDF">
+								<adjust-volume amount="-12dB"/>
+							</asset-clip>
+							<marker start="1001/1250s" duration="1001/30000s" value="Start"/>
+						</asset-clip>
+						<transition name="Cross Dissolve" offset="100100/30000s" duration="20020/30000s">
+							<filter-video ref="r7" name="Cross Dissolve"/>
+							<filter-audio ref="r8" name="Audio Crossfade"/>
+						</transition>
+						<asset-clip ref="r10" offset="110110/30000s" name="Harbour" start="1001/750s" duration="70070/30000s" audioRole="dialogue" tcFormat="NDF">
+							<timeMap>
+								<timept time="0s" value="0s" interp="linear"/>
+								<timept time="1001/100s" value="1001/50s" interp="linear"/>
+							</timeMap>
+							<asset-clip ref="r4" lane="1" offset="1001/600s" name="Off" start="1001/6000s" duration="30030/30000s" enabled="0" audioRole="dialogue" tcFormat="NDF"/>
+							<marker start="1001/750s" duration="1001/30000s" value="Harbour" note="Check the grade"/>
+						</asset-clip>
+						<gap name="Gap" offset="180180/30000s" duration="20020/30000s"/>
+						<asset-clip ref="r4" offset="200200/30000s" name="Silent" start="1001/200s" duration="50050/30000s" srcEnable="video" tcFormat="NDF"/>
+						<asset-clip ref="r10" offset="250250/30000s" name="Slow" start="1001/1500s" duration="120120/30000s" audioRole="dialogue" tcFormat="NDF">
+							<timeMap>
+								<timept time="0s" value="0s" interp="linear"/>
+								<timept time="1001/25s" value="1001/50s" interp="linear"/>
+							</timeMap>
+							<adjust-volume amount="-96dB"/>
+						</asset-clip>
+					</spine>
+				</sequence>
+			</project>
+		</event>
+	</library>
+</fcpxml>

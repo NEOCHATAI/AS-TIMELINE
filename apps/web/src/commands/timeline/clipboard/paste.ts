@@ -13,6 +13,7 @@ import {
 	enforceMainTrackStart,
 } from "@/timeline/placement";
 import { cloneAnimations } from "@/animation";
+import { linkCopies } from "@/editing/links";
 import {
 	addMediaTime,
 	type MediaTime,
@@ -55,6 +56,7 @@ export class PasteCommand extends Command {
 		);
 
 		let updatedTracks = this.savedState;
+		const relink = linkCopies();
 		const itemsByTrackId = groupClipboardItemsByTrackId({
 			clipboardItems: this.clipboardItems,
 		});
@@ -64,7 +66,7 @@ export class PasteCommand extends Command {
 				items,
 				minStart,
 				time: this.time,
-			});
+			}).map(relink);
 
 			if (elementsToAdd.length === 0) {
 				continue;

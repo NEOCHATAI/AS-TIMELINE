@@ -1,3 +1,4 @@
+import { keepOrphansInPlace } from "@/compositing/orphans";
 import { PlaybackManager } from "./managers/playback-manager";
 import { TimelineManager } from "./managers/timeline-manager";
 import { ScenesManager } from "./managers/scenes-manager";
@@ -65,6 +66,7 @@ export class EditorCore {
 				this.timeline.updateTracks(prunedTracks);
 			}
 		});
+		this.command.registerReactor(keepOrphansInPlace(this));
 		this.save.start();
 	}
 

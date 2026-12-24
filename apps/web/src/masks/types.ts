@@ -2,6 +2,7 @@ import type { ElementBounds } from "@/preview/element-bounds";
 import type { SnapLine } from "@/preview/preview-snap";
 import type { ParamDefinition } from "@/params";
 import type { FreeformPathPoint } from "@/masks/freeform/path";
+import type { MaskPath } from "@/masks/follow-path";
 import type {
 	TextDecoration,
 	TextFontStyle,
@@ -26,6 +27,26 @@ export interface BaseMaskParams {
 	strokeColor: string;
 	strokeWidth: number;
 	strokeAlign: "inside" | "center" | "outside";
+	/** Canvas pixels its edge is moved outwards, or inwards below 0. */
+	expansion?: number;
+	/** 0..1: how much of its work the mask does. */
+	opacity?: number;
+}
+
+/** How a mask joins the ones before it. */
+export type MaskMode = "add" | "subtract" | "intersect";
+
+/** What a mask is for and what it moves with. Without any of these it cuts out the clip. */
+export interface MaskOptions {
+	/** Missing: adds to the masks before it. */
+	mode?: MaskMode;
+	/**
+	 * Set for a mask that leaves the clip whole and keeps effects inside its
+	 * shape instead: all of them, or the ones with these ids.
+	 */
+	limits?: "all" | string[];
+	/** Moves with something that was followed in the clip. */
+	path?: MaskPath;
 }
 
 export interface SplitMaskParams extends BaseMaskParams {
@@ -67,49 +88,49 @@ export interface FreeformPathMaskParams extends BaseMaskParams {
 	scale: number;
 }
 
-export interface SplitMask {
+export interface SplitMask extends MaskOptions {
 	id: string;
 	type: "split";
 	params: SplitMaskParams;
 }
 
-export interface CinematicBarsMask {
+export interface CinematicBarsMask extends MaskOptions {
 	id: string;
 	type: "cinematic-bars";
 	params: RectangleMaskParams;
 }
 
-export interface RectangleMask {
+export interface RectangleMask extends MaskOptions {
 	id: string;
 	type: "rectangle";
 	params: RectangleMaskParams;
 }
 
-export interface EllipseMask {
+export interface EllipseMask extends MaskOptions {
 	id: string;
 	type: "ellipse";
 	params: RectangleMaskParams;
 }
 
-export interface HeartMask {
+export interface HeartMask extends MaskOptions {
 	id: string;
 	type: "heart";
 	params: RectangleMaskParams;
 }
 
-export interface DiamondMask {
+export interface DiamondMask extends MaskOptions {
 	id: string;
 	type: "diamond";
 	params: RectangleMaskParams;
 }
 
-export interface StarMask {
+export interface StarMask extends MaskOptions {
 	id: string;
 	type: "star";
 	params: RectangleMaskParams;
 }
 
-export interface TextMask {
+export interface TextMask extends MaskOptions {
 	id: string;
 	type: "text";
 	params: TextMaskParams;
@@ -125,7 +146,7 @@ export type BuiltinShapeMask =
 	| StarMask
 	| TextMask;
 
-export interface FreeformPathMask {
+export interface FreeformPathMask extends MaskOptions {
 	id: string;
 	type: "freeform";
 	params: FreeformPathMaskParams;
@@ -177,6 +198,11 @@ export type MaskStroke<TParams extends BaseMaskParams = BaseMaskParams> =
 export interface MaskRenderer<TParams extends BaseMaskParams = BaseMaskParams> {
 	body: MaskBody<TParams>;
 	stroke?: MaskStroke<TParams>;
+	/**
+	 * For shapes whose edge can be moved by their settings alone, which keeps it
+	 * crisp. `by` is in pixels of the box. Null when nothing is left.
+	 */
+	grow?(args: MaskPathArgs<TParams> & { by: number }): TParams | null;
 }
 
 export interface MaskFeatures {

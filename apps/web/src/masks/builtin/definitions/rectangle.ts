@@ -6,6 +6,7 @@ import {
 	getBoxLikeGeometry,
 	getDefaultSquareMaskParams,
 	getStrokeOffset,
+	growBox,
 	rotatePoint,
 } from "../box-like";
 
@@ -65,6 +66,7 @@ export const rectangleMaskDefinition: MaskDefinition<"rectangle"> = {
 	},
 	computeParamUpdate: computeBoxMaskParamUpdate,
 	renderer: {
+		grow: ({ resolvedParams, ...args }) => growBox({ params: resolvedParams, ...args }),
 		body: {
 			kind: "fillPath",
 			buildPath({ resolvedParams, width, height }) {

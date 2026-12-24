@@ -12,8 +12,9 @@ import {
 import type { RetimeConfig } from "@/timeline";
 import { getBarFractionFromOutputAmplitude } from "@/timeline/audio-display";
 import { waveformCache } from "@/services/waveform-cache/service";
-import { findScrollParent } from "@/utils/browser";
+import { getSpanInRange, useTimelineView } from "@/timeline/timeline-view";
 import { cn } from "@/utils/ui";
+import type { ClipPlace } from "./clip-content";
 
 const BAR_WIDTH = 1;
 const BAR_GAP = 1;
@@ -47,10 +48,11 @@ interface AudioWaveformProps {
 	audioUrl?: string;
 	audioBuffer?: AudioBuffer;
 	gainSamples?: number[];
-	pixelsPerSecond: number;
+	place: ClipPlace;
 	clipDurationSec: number;
 	retime?: RetimeConfig;
 	sourceStartSec: number;
+	sourceDurationSec?: number;
 	color?: string;
 	burnColor?: string;
 	className?: string;
@@ -62,27 +64,29 @@ export function AudioWaveform({
 	audioUrl,
 	audioBuffer,
 	gainSamples,
-	pixelsPerSecond,
+	place,
 	clipDurationSec,
 	retime,
 	sourceStartSec,
+	sourceDurationSec,
 	color = TIMELINE_AUDIO_WAVEFORM_COLOR,
 	burnColor = WAVEFORM_BURN_COLOR,
 	className = "",
 }: AudioWaveformProps) {
+	const view = useTimelineView();
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const summaryRef = useRef<SourceWaveformSummary | null>(null);
 	const waveformConfigRef = useCommittedRef({
 		gainSamples,
-		pixelsPerSecond,
+		place,
 		clipDurationSec,
 		retime,
 		sourceStartSec,
+		sourceDurationSec,
 		color,
 		burnColor,
 	});
-	const scrollParentRef = useRef<HTMLElement | null>(null);
 	const heightRef = useRef<number>(0);
 	const lastRenderSignatureRef = useRef<string | null>(null);
 
@@ -101,61 +105,36 @@ export function AudioWaveform({
 	}, []);
 
 	const drawVisible = useCallback(() => {
-		const container = containerRef.current;
 		const canvas = canvasRef.current;
 		const summary = summaryRef.current;
 		const height = heightRef.current;
 
-		if (!container || !canvas || !summary || height <= 0) {
+		if (!canvas || !summary || height <= 0) {
 			clearCanvas();
 			return;
 		}
 
-		const containerRect = container.getBoundingClientRect();
-		const elementWidth = containerRect.width;
-		if (elementWidth <= 0) {
-			clearCanvas();
-			return;
-		}
-
-		const scrollParent = scrollParentRef.current;
-
-		let clipLeft: number;
-		let clipRight: number;
-
-		if (scrollParent) {
-			const parentRect = scrollParent.getBoundingClientRect();
-			clipLeft = Math.max(0, parentRect.left - containerRect.left);
-			clipRight = Math.min(elementWidth, parentRect.right - containerRect.left);
-		} else {
-			clipLeft = Math.max(0, -containerRect.left);
-			clipRight = Math.min(
-				elementWidth,
-				window.innerWidth - containerRect.left,
-			);
-		}
-
+		const { place: placeValue } = waveformConfigRef.current;
+		const span = getSpanInRange({ range: view.getRange(), ...placeValue });
+		if (!span) return;
+		const { from: clipLeft, to: clipRight } = span;
 		const visibleWidth = clipRight - clipLeft;
-		if (visibleWidth <= 0) {
-			clearCanvas();
-			return;
-		}
 
 		const {
 			gainSamples: gainSamplesValue,
-			pixelsPerSecond: pixelsPerSecondValue,
 			clipDurationSec: clipDurationSecValue,
 			retime: retimeValue,
 			sourceStartSec: sourceStartSecValue,
+			sourceDurationSec: sourceDurationSecValue,
 			color: colorValue,
 			burnColor: burnColorValue,
 		} = waveformConfigRef.current;
+		const pixelsPerSecondValue = placeValue.pixelsPerSecond;
 		const dpr = window.devicePixelRatio || 1;
 		const canvasW = Math.max(1, Math.ceil(visibleWidth * dpr));
 		const canvasH = Math.max(1, Math.round(height * dpr));
 		const barCount = Math.max(1, Math.floor(visibleWidth / BAR_STEP));
 		const renderSignature = JSON.stringify({
-			elementWidth,
 			clipLeft,
 			clipRight,
 			visibleWidth,
@@ -197,6 +176,7 @@ export function AudioWaveform({
 			clipDurationSec: clipDurationSecValue,
 			sourceStartSec: sourceStartSecValue,
 			retime: retimeValue,
+			sourceDurationSec: sourceDurationSecValue,
 			sampleRate: summary.sampleRate,
 			maxSampleExclusive: summary.totalSamples,
 			barStepPx: BAR_STEP,
@@ -267,7 +247,7 @@ export function AudioWaveform({
 				);
 			}
 		}
-	}, [clearCanvas, waveformConfigRef]);
+	}, [clearCanvas, view, waveformConfigRef]);
 
 	useEffect(() => {
 		let isCancelled = false;
@@ -306,7 +286,7 @@ export function AudioWaveform({
 	}, [
 		drawVisible,
 		gainSamples,
-		pixelsPerSecond,
+		place,
 		clipDurationSec,
 		retime,
 		sourceStartSec,
@@ -314,24 +294,7 @@ export function AudioWaveform({
 		burnColor,
 	]);
 
-	useEffect(() => {
-		const container = containerRef.current;
-		if (!container) {
-			return;
-		}
-
-		scrollParentRef.current = findScrollParent({ element: container });
-		const scrollParent = scrollParentRef.current;
-		if (!scrollParent) {
-			return;
-		}
-
-		const handleScroll = () => {
-			drawVisible();
-		};
-		scrollParent.addEventListener("scroll", handleScroll, { passive: true });
-		return () => scrollParent.removeEventListener("scroll", handleScroll);
-	}, [drawVisible]);
+	useEffect(() => view.onRangeChange(drawVisible), [drawVisible, view]);
 
 	const onResize = useCallback(
 		(entry: ResizeObserverEntry) => {
